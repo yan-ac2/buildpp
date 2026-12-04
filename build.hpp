@@ -21,7 +21,6 @@
 #define popen _popen
 #define pclose _pclose
 #endif
-import core;
 
 namespace  fs = std::filesystem;
 using namespace std::string_view_literals;
@@ -180,6 +179,12 @@ struct formatter {
     static_assert(!sizeof(T*), "Type does not have a custom_formatter specialization!");
 };
 
+template<>
+struct formatter<bool> {
+    static constexpr auto format(bool val) -> std::string {
+        return std::string{val ? "true" : "false"};
+    }
+};
 // Specialization: String Views / C-Strings
 template<>
 struct formatter<std::string_view> {
@@ -791,8 +796,6 @@ namespace util {
     //     str.erase(cursor - str.data());
     //     return str;
     // }
-    
-    
     constexpr std::size_t next_pow2(std::size_t value, std::size_t min_pow2 = 8) noexcept {
         std::size_t cap = min_pow2;
         while (cap < value) {
@@ -803,72 +806,69 @@ namespace util {
 
     template<size_t N>
     struct sstring_base {
-        struct storage {
-            char data[N]{};
-        };
-        const size_t len;
-        const storage stored;
+        using storage = char[N];
+        // const size_t _len{};
+        alignas(N > 64 ? 64 : N) storage _data{};
+        
+        constexpr sstring_base() = delete;
         template<size_t L>
         consteval sstring_base(const char (&str)[L]) noexcept 
-        : len{L ? L - 1 : L}, stored{init(str)}
-        {}
+        // : _len(L ? L - 1 : L)
+        {
+            init(str);
+        }
+        // consteval sstring_base(sstring_base&& str) noexcept 
+        // // : _len(str._len)
+        // {
+        //     init(str._data);
+        // }
+        
         template<size_t L>
-        consteval sstring_base(sstring_base&& str) noexcept 
-        : len{str.len}, stored{str.stored}
-        {}
-        template<size_t L>
-        consteval auto init(const char (&str)[L]) noexcept -> storage {
-            static_assert(L <= sizeof storage::data);
-            storage s;
+        consteval auto init(const char (&str)[L]) noexcept -> void {
+            static_assert(L <= sizeof _data); 
             const char* ptr = str;
-            for(char& c : s.data) {
+            for(char& c : _data) {
                 c = *ptr++;
                 if(*ptr == '\0') break;
             }
-            return s;
-        }
-        consteval auto length() const noexcept -> size_t {
-            size_t s{};
-            const char* ptr = stored.data;
-            for(;*ptr++ != '\0';) {++s;}
-            return s;
         }
         constexpr const char& operator [](size_t idx) const noexcept {
-            return stored.data[idx];
+            return _data[idx];
         }
-        constexpr operator std::string_view() const noexcept {
-            return std::string_view{begin(),end()};
+        constexpr size_t length() const noexcept {
+            const char* len {_data};
+            for(;*len != '\0';) {++len;}
+            return len - _data;
         }
         constexpr const char* begin() const noexcept {
-            return stored.data;
+            return _data;
         }
         constexpr const char* end() const noexcept {
-            return stored.data + len;
+            return _data + length();
         }
+        
         constexpr size_t size() const noexcept {
-            static constexpr auto t {length()};
-            return len;
-        }
-        constexpr bool operator ==(const std::string_view& s) const noexcept {
-            return std::string_view{stored.data} == s;
+            return length();
         }
         constexpr bool contains(const char* s,const char* end) const noexcept {
-            if (s + len > end) return false; 
-            return *this == std::string_view{s,len};
+            if (s + size() > end) return false; 
+            return *this == std::string_view{s,size()};
         }
+        constexpr auto& data() const noexcept {
+            return _data;
+        }
+        constexpr bool operator ==(const std::string_view& s) const noexcept {
+            return std::string_view{_data} == s;
+        }
+        
     };
     template<size_t N>
     sstring_base(const char(&)[N]) -> sstring_base<next_pow2(N,8)>;
+
     template<sstring_base s>
-    struct sstring_impl : decltype(s) {
-        using base = decltype(s);
-        constexpr sstring_impl() : base{s} {}
-        using base::operator==;
-        using base::contains;
-        using base::size;
-    };
-    template<sstring_base s>
-    inline constexpr auto sstring = sstring_impl<s>{};
+    inline constexpr auto sstring = s;
+
+
 
     template <typename T> requires std::is_enum_v<T>
     struct BitFlags {
@@ -969,11 +969,12 @@ namespace util {
         };
         BitFlags<State> cnd {None};
         [[maybe_unused]]
-        auto wsInclude (sstring<"#include ">);
-        Keyword wInclude ("#include ");
-        Keyword wImport  ("import ");
-        Keyword wImport2  ("export import ");
-        Keyword wModule ("export module ");
+        std::string_view wsInclude (sstring<"#include ">);
+        auto& wImport (sstring<"import ">);
+        auto& wInclude(sstring<"#include ">);
+        auto& wImport2(sstring<"export import ">);
+        auto& wModule(sstring<"export module ">);
+        // static_assert(sizeof(decltype(wModule)) == 8);
         // [[maybe_unused]]
         // Keyword2<"export module "> wModule2;
         // unsigned int scopeDepth = 0;
@@ -1077,11 +1078,6 @@ namespace util {
                                 *cursor++ = c;
                             }
                         }
-                        
-                        // if (cnd != Preprocess && cnd != IncludeLine) {
-                        //     
-                        // }
-                        
                     }
                     
                     start = &ch;
@@ -1102,7 +1098,7 @@ namespace util {
         std::ifstream file({path.data.data(),path.data.size()}, std::ios::ate | std::ios::binary); // open file and immediately seek to the end
         // opening file as binary allows us to skip pointless newline re-encoding
         if (!file.good()) log::msg("Could not open file ",path);
-        const auto file_size = file.tellg(); // returns cursor pos, which is the end of file
+        const auto file_size = static_cast<size_t>(file.tellg()); // returns cursor pos, which is the end of file
         file.seekg(std::ios::beg);           // seek to the beginning
         path.data.resize(file_size);
         
@@ -1110,9 +1106,6 @@ namespace util {
         file.close();
         return path.data;
     }
-    // [[nodiscard]] inline std::string fileTostring(input_t<const std::string&,3> path) {
-    //     return fileTostring(path);
-    // }
     
 }
 
@@ -1398,11 +1391,12 @@ class Project
         return *this;
     }
     constexpr auto addOptions     (std::span<const std::string_view> list_opt)  -> Project& {
-        for (auto& sv : list_opt) addLdOptions(sv);
+        for (auto& sv : list_opt) addOptions(sv);
         return *this;
     }
     constexpr auto addOptions     (std::initializer_list<std::string_view> list_opt)  -> Project& {
-        return addOptions({list_opt.begin(),list_opt.end()});
+        for (auto& sv : list_opt) addOptions(sv);
+        return *this;
     }
     
     constexpr auto addLdOptions (std::string_view opt)  -> Project&  {
@@ -1588,8 +1582,9 @@ class Project
         for (const auto& K : ProjectFile.headerContainer()) {
             const fs::directory_iterator it(K.first);
             for (const auto& entry : it) {
-                if (entry.is_regular_file() && fileUtil::isCppHeader(entry.path().extension().string()) ) {
-                    ProjectFile.addHeader(K.first, entry.path().filename().string())->rawData = util::stripComments(util::fileTostring(entry.path().string()));
+                auto& path = entry.path();
+                if (entry.is_regular_file() && fileUtil::isCppHeader(path.extension().string()) ) {
+                    ProjectFile.addHeader(K.first, path.filename().string())->rawData = util::stripComments(util::fileTostring(path.string()));
                 }
             }
         }
@@ -1637,7 +1632,6 @@ class Project
         // const std::string files = util::stripComments(util::fileTostring(file.Path));
         std::printf("\nFilename : %.*s\n",static_cast<int>(file.FileName.size()),file.FileName.data());
         std::string_view files {file.rawData};
-        std::printf("%.*s",static_cast<int>(files.size()),files.data());
         bool exportModuleFound = false;
         bool moduleFound = false;
         for (const char& c : file.rawData) {
@@ -1646,6 +1640,7 @@ class Project
             // -------------------------------------------------------------------
             // 1. Detect Module Interface: "export module <name>;"
             // -------------------------------------------------------------------
+            std::printf("%.*s",static_cast<int>(line.size()),line.data());
             const size_t epos = line.find(fileUtil::exportToken); // e.g., "export module"
 
             if (!exportModuleFound && epos != std::string::npos) {

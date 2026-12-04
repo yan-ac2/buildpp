@@ -8,11 +8,11 @@ void showcase_numeric_and_ranges(int score) {
     std::printf("\n=== 1. Numeric & Range Pattern matching ===\n");
     // std::size_t score2 = 2;
     std::string_view result = match(score) (
-        Case(100)                             >> "Perfect Score!",
-        Case(90 < Interval <= 99) >> "Grade: A",
-        Case(80 <= Interval <= 89)  >> "Grade: B",
-        Case(70 < Interval < 79)  >> "Grade: C",
-        (score < 70 ? "Grade: Fail" : "Grade: Invalid")
+        Case(100)              >> "Perfect Score!",
+        Case(90 < Var <= 99)   >> "Grade: A",
+        Case(80 <= Var <= 89)  >> "Grade: B",
+        Case(70 < Var < 79)    >> "Grade: C",
+        "Grade: Fail"
     );
 
     std::printf("Score [%d] -> %.*s\n", score, static_cast<int>(result.size()), result.data());
@@ -22,7 +22,7 @@ void showcase_numeric_and_ranges(int score) {
 void showcase_hash_labels(std::string_view command) {
     std::printf("\n=== 2. StaticLabel Hash matching ===\n");
     int test = 1;
-    std::size_t cmd_hash = used_std::strHash::fnv1a_hash(command.data(), command.size());
+    std::size_t cmd_hash = used_std::fnv1a_hash(command.data(), command.size());
 
     std::string_view response = match(command) (
         Case<"start">("start") >> "System Starting...",
@@ -146,17 +146,18 @@ int main () {
         }
     };
     constexpr s test = 20;
-    constexpr int num = 15;
+    constexpr int num = 9;
+    static_assert((0 < Var < 10 || Var >= 20) == num);
+    // static_assert(match(num) (
+    //     Case(0 > Var || Var < 15) >> true,
+    //     false), "" );
     static_assert(match(num) (
-        Case<"id">(IntervalCompound(0 >= Interval <= 15,20 < Interval < 30)) >> true,
+        Case(0 < Var < 10) >> true,
         false), "" );
-    static_assert(match(num) (
-        Case(0 > Interval <= 10) >> []{return true;},
-        []{return false;}), "" );
     constexpr int a = 0b1010;
     static_assert(match(a) (
-        Case(bits_all_clear(0b0100 | 0b0001)) >> []{return true;},
-        []{return false;}), "" );
+        Case(bits_all_clear(0b0100 | 0b0001)) >> true,
+        false), "" );
         
     match(test) (
         Case(field(&s::i,20)) >> []{
@@ -173,11 +174,11 @@ int main () {
     int num2 = 0;
     for (int i = 0 ;i < 5; ++i) {
         match(num2) (
-            Case<"inRange">(20 <= Interval <= 40) >> [&]{
+            Case<"inRange">(20 <= Var <= 40) >> [&]{
                 std::printf("is in range");
                 num2 = 0;
             },
-            Case<"outRange">(0 <= Interval <= 20) >> [&] {
+            Case<"outRange">(0 <= Var <= 20) >> [&] {
                 ++num2;
                 std::printf("increase%d\n", num2);
                 if (num2 >= 15) {
@@ -189,7 +190,7 @@ int main () {
             Case<"any">(__) >> [&] {
                 --num2;
                 std::printf("decrease%d\n", num2);
-                return (20 <= Interval <= 40) == num2 ? Goto<"inRange"> : Goto<"any">;
+                return (20 <= Var <= 40) == num2 ? Goto<"inRange"> : Goto<"any">;
             },
             []{
                 std::printf("is not range");
@@ -200,8 +201,9 @@ int main () {
     int arrtest[] {1,2,3,4,5,6,7,8};
     for (int i : arrtest) {
         match(i) (
-            Case<"eval">(IntervalCompound{1 <= Interval <= 2, Interval > 4}) >> Goto_v<"print">,
-            Case<"print">(false) >> [i]{
+            Case<"eval">(1 <= Var <= 2 || Var > 4) >> Goto_v<"print">,
+            Case<"print">(false) >> 
+            [i]{
                 std::printf("%d, ", i);
             },
             false

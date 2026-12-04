@@ -3,10 +3,10 @@
 #define MATCH_H
 
 
-    // #include <type_traits>
-    // #include <tuple>
-    // #include <utility>
-    #include "mini_std.hpp"
+    #include <type_traits>
+    #include <tuple>
+    #include <utility>
+    // #include "mini_std.hpp"
 
 
 // ============================================================================
@@ -14,7 +14,7 @@
 // ============================================================================
 
 namespace used_std {
-    using namespace mini_std; 
+    using namespace std; 
 
     template <typename T, typename = void>
     struct is_tuple_like : used_std::false_type {};
@@ -746,7 +746,21 @@ concept isTypePred = is_type_pred<T>::value;
 // MATH INTERVAL DEFINITIONS
 // ============================================================================
 enum class IntervalType { None, eq, neq, lt, lte, gt, gte, unary, Closed, Open, HalfOpenLeft, HalfOpenRight, Or, ClosedOr , HalfOpenOrLeft, HalfOpenOrRight, And };
-
+template <IntervalType iType, typename T> 
+requires (used_std::is_arithmetic_v<T> || used_std::is_same_v<T, DefaultState>)
+struct Interval_t;
+namespace concepts {
+    template <typename T>
+    struct is_range_inst : used_std::false_type {};
+    
+    template <IntervalType iType,typename T>
+    struct is_range_inst<Interval_t<iType,T>> : used_std::true_type {};
+    
+    template <typename T>
+    concept is_range_instance = is_range_inst<used_std::remove_cvref_t<T>>::value;
+}
+template <IntervalType Op, concepts::is_range_instance Range1,concepts::is_range_instance Range2>
+struct IntervalCompound;
 template <IntervalType iType = IntervalType::None, typename T = DefaultState> 
 requires (used_std::is_arithmetic_v<T> || used_std::is_same_v<T, DefaultState>)
 struct Interval_t {
@@ -841,9 +855,10 @@ struct Interval_t {
     }
 
     // Member operators for chaining ranges (e.g., 1 < x < 5)
-    constexpr auto operator <(T rhs) const noexcept {
+    template<typename R> requires (used_std::is_arithmetic_v<R>)
+    constexpr auto operator <(R rhs) const noexcept {
         if constexpr (op == None) {
-            return Interval_t<lt, T>(rhs);
+            return Interval_t<lt, R>(rhs);
         } 
         else if constexpr (op == gt) {
             return Interval_t<Open, T>(data[0], rhs);
@@ -858,10 +873,11 @@ struct Interval_t {
             return Interval_t<HalfOpenOrLeft, T>(data[0], rhs);
         }
     }
-
-    constexpr auto operator <=(T rhs) const noexcept {
+    
+    template<typename R> requires (used_std::is_arithmetic_v<R>)
+    constexpr auto operator <=(R rhs) const noexcept {
         if constexpr (op == None) {
-            return Interval_t<lte, T>(rhs);
+            return Interval_t<lte, R>(rhs);
         }
         else if constexpr (op == gte) {
             return Interval_t<Closed, T>(data[0], rhs);
@@ -886,10 +902,18 @@ struct Interval_t {
     template<typename R> requires (used_std::is_arithmetic_v<R>)
     constexpr auto operator >=(R rhs) const noexcept {
         if constexpr (op == None) {
-            return Interval_t<gte, T>(rhs);
+            return Interval_t<gte, R>(rhs);
         }
     }
-
+    template<typename Rhs> requires concepts::is_range_instance<Rhs>
+    constexpr auto operator ||(Rhs&& rhs) noexcept {
+        return IntervalCompound<IntervalType::Or,this_type,used_std::remove_cvref_t<Rhs>>{used_std::move(*this),used_std::move(rhs)};
+    }
+    template<typename Rhs> requires concepts::is_range_instance<Rhs>
+    constexpr auto operator &&(Rhs&& rhs) noexcept {
+        return IntervalCompound<IntervalType::And,this_type,used_std::remove_cvref_t<Rhs>>{used_std::move(*this),used_std::move(rhs)};
+    }
+    
     constexpr auto operator ==(T rhs) const noexcept {
         return contains(rhs);
     }
@@ -899,35 +923,48 @@ struct Interval_t {
     }
 };
 
-namespace concepts {
-    template <typename T>
-    struct is_range_inst : used_std::false_type {};
-    
-    template <IntervalType iType,typename T>
-    struct is_range_inst<Interval_t<iType,T>> : used_std::true_type {};
-    
-    template <typename T>
-    concept is_range_instance = is_range_inst<used_std::remove_cvref_t<T>>::value;
-}
 
-inline constexpr auto Interval = Interval_t{};
 
-template <IntervalType Op, concepts::is_range_instance... Ranges>
+inline constexpr auto Var = Interval_t{};
+
+template <IntervalType Op, concepts::is_range_instance Range1,concepts::is_range_instance Range2>
 struct IntervalCompound {
-    used_std::tuple<Ranges...> storage;
-
-    constexpr IntervalCompound(Ranges&&... r) 
-        : storage(static_cast<Ranges&&>(r)...) {}
+    struct pair {
+        Range1 lhs;
+        Range2 rhs;
+    };
+    pair storage;
+    
+    constexpr IntervalCompound(Range1&& l,Range2&& r) 
+    : storage(static_cast<Range1&&>(l),static_cast<Range2&&>(r)) {}
 
     template <typename Target>
     constexpr bool contains(Target target) const noexcept {
         if constexpr (Op == IntervalType::Or) {
-            return used_std::apply([&](const auto&... s) { return ((s.contains(target)) || ...);},storage);
+            return storage.lhs.contains(target) || storage.rhs.contains(target);
         } else {
-            return used_std::apply([&](const auto&... s) { return ((s.contains(target)) && ...);},storage);
+            return storage.lhs.contains(target) && storage.rhs.contains(target);
         }
     }
+    // template<concepts::is_range_instance Range>
+    // constexpr auto operator ||(Range&& rhs) noexcept {
+    //     return [&]<used_std::size_t... Is>(used_std::index_sequence<Is...>){
+    //         return IntervalCompound<IntervalType::Or,Ranges...,Range>{used_std::move(used_std::get<Is>(storage))...,std::move(rhs)};
+
+    //     }(used_std::make_index_sequence<sizeof...(Ranges)>{});
+    // }
+    // template<concepts::is_range_instance Range>
+    // constexpr auto operator &&(Range&& rhs) noexcept {
+    //     return [&]<used_std::size_t... Is>(used_std::index_sequence<Is...>){
+    //         return IntervalCompound<IntervalType::And,Ranges...,Range>{used_std::move(used_std::get<Is>(storage))...,std::move(rhs)};
+
+    //     }(used_std::make_index_sequence<sizeof...(Ranges)>{});
+    // }
     
+    // template <typename Target>
+    // constexpr bool operator() (Target target) {
+    //     return contains(target);
+    // }
     template <typename Target>
     constexpr bool operator == (Target target) {
         return contains(target);
@@ -935,12 +972,13 @@ struct IntervalCompound {
     static_assert(Op == IntervalType::Or || Op == IntervalType::And, "Requires RangeType And / Or");
 };
 
-template <IntervalType Op = IntervalType::Or,concepts::is_range_instance... Ranges> 
-requires (concepts::is_range_instance<Ranges> && ...)
-IntervalCompound(Ranges...) -> IntervalCompound<Op,Ranges...>;
+template <IntervalType Op = IntervalType::Or,typename Range1,typename Range2> 
+requires (concepts::is_range_instance<Range1> && concepts::is_range_instance<Range2>)
+IntervalCompound(Range1,Range2) -> IntervalCompound<Op,Range1,Range2>;
+
 
 // Example test with identical range types:
-static_assert(IntervalCompound(0 >= Interval <= 15, 20 <= Interval <= 30) == 15);
+static_assert(IntervalCompound(0 >= Var <= 15, 20 <= Var <= 30) == 15);
 
 
 // ============================================================================
@@ -1235,9 +1273,9 @@ template <typename TargetType, typename KeyType>
         static_assert(used_std::is_tuple<TargetDecay>, "IsTupleIterator target must be a tuple-like type");
         auto unroller = []<used_std::size_t... Is>(const TargetType& target, const KeyType& key,used_std::index_sequence<Is...>) noexcept {
             if constexpr (KeyDecay::policy == MatchPolicy::Any) {
-                return (evaluate_match(used_std::get<Is>(target), key.expected_value) or ...);
+                return (evaluate_match(used_std::get<Is>(target), key.expected_value) || ...);
             } else {
-                return (evaluate_match(used_std::get<Is>(target), key.expected_value) and ...);
+                return (evaluate_match(used_std::get<Is>(target), key.expected_value) && ...);
             }
         };
         return unroller(target,key,used_std::make_index_sequence<used_std::tuple_size_v<TargetDecay>>{});
@@ -1281,9 +1319,9 @@ template <typename TargetType, typename KeyType>
     else if constexpr (concepts::MatchesPredicate<KeyType, TargetType>) {
         return used_std::invoke(key.matches, target);
     } 
-    // else if constexpr (concepts::IsCallablePredicate<KeyType, TargetType>) {
-    //     return used_std::invoke(key, target);
-    // } 
+    else if constexpr (concepts::IsCallablePredicate<KeyType, TargetType>) {
+        return used_std::invoke(key, target);
+    } 
     
     else if constexpr (requires { { target == key } -> concepts::convertible_to<bool>; }) {
         return (target == key);
@@ -1305,20 +1343,24 @@ inline constexpr decltype(auto) execute_action_impl(ActionType&& action, const C
 
     if constexpr (concepts::IsWildcard<ActionDecay>) {
         return true;
-    } else if constexpr (FnTrait::is_function || FnTrait::is_member_function) {
+    } else
+    if constexpr (used_std::is_integral_v<ActionDecay>) {
+        return action;
+    } else
+    if constexpr (FnTrait::is_function || FnTrait::is_member_function) {
         if constexpr (FnTrait::args == 0) {
             return used_std::forward<ActionType>(action)();
-        }
-        else if constexpr (FnTrait::args == 1) {
+        } else 
+        if constexpr (FnTrait::args == 1) {
             return used_std::forward<ActionType>(action)(ctx);
-        }
-        else if constexpr (FnTrait::args > 1) {
+        } else 
+        if constexpr (FnTrait::args > 1) {
             using FnArgsTuple = typename FnTrait::args_tuple;
             using ResultSequence = used_std::get_matching_indices_t<FnArgsTuple, CleanContext>;
             
             return used_std::apply_index(used_std::forward<ActionType>(action), ctx, ResultSequence{});
-        }
-        else if constexpr (concepts::TupleInvocable<ActionDecay, CleanContext>) {
+        } else 
+        if constexpr (concepts::TupleInvocable<ActionDecay, CleanContext>) {
             return used_std::forward<ActionType>(action)(ctx);
         } 
     } else {
@@ -1376,28 +1418,24 @@ template<typename Key>
 ImplCase(Key) -> ImplCase<Key>;
 
 template <StaticLabel LabelID, typename KeyType = DefaultState, typename ActionType = DefaultState>
-struct ImplLabelCase {
+struct ImplLabelCase : ImplCase<KeyType,ActionType> {
+    using base = ImplCase<KeyType,ActionType>;
     using this_type = ImplLabelCase<LabelID,KeyType,ActionType>;
     static constexpr bool isDefaultKey = !used_std::is_same_v<KeyType, DefaultState>;
     static constexpr bool isDefaultAction = !used_std::is_same_v<ActionType, DefaultState>;
 
-    const KeyType key;
-    const ActionType action;
-    
     static constexpr auto label = LabelID;
     
     constexpr ImplLabelCase(const KeyType& k) noexcept requires (isDefaultKey)
-    : key(k),
-    action(DefaultState{}) 
+    : base(k,DefaultState{}) 
     {}
     constexpr ImplLabelCase(KeyType&& k) noexcept requires (isDefaultKey)
-    : key(used_std::forward<KeyType>(k)), 
-    action(DefaultState{}) 
+    : base(used_std::forward<KeyType>(k),DefaultState{}) 
     {}
     
     template <typename K, typename A>
     constexpr ImplLabelCase(K&& k, A&& a) noexcept requires (isDefaultKey)
-    : key(used_std::forward<K>(k)), action(used_std::forward<A>(a)) {}
+    : base(used_std::forward<K>(k),used_std::forward<A>(a)) {}
 
 
     template <typename NewAction>
@@ -1405,7 +1443,7 @@ struct ImplLabelCase {
     {
         using Action_t = used_std::decay_t<NewAction> ;
         return ImplLabelCase<LabelID,KeyType, Action_t>(
-            used_std::move(key), 
+            used_std::move(base::key), 
             used_std::forward<const Action_t>(new_action)
         );
     }
@@ -1469,7 +1507,14 @@ struct ReturnTypeHelper<true, CaseType, TargetType> {
         used_std::declval<TargetType>()
     ));
 };
-
+template<typename TargetType,typename ReturnType>
+struct State {
+    used_std::size_t next_idx;
+    TargetType current_target;
+    bool jump_signal;
+    bool matched;
+    ReturnType result;
+};
 // ============================================================================
 //                               WRAPPERS 
 // ============================================================================
@@ -1493,13 +1538,8 @@ struct match_t {
     using RawReturnType = typename ReturnTypeHelper<is_configured, used_std::tuple_element_t<LastCaseIndex,StoreCases>, StoreTarget>::type;
     using ReturnType = typename UnwrapReturnType<RawReturnType>::type;
     using CleanReturnType = used_std::conditional_t<used_std::is_same_v<ReturnType, void>, Wildcard, ReturnType>;
-    struct State {
-        used_std::size_t next_idx;
-        TargetType current_target;
-        bool jump_signal;
-        bool matched;
-        CleanReturnType result;
-    };
+    using State = State<TargetType,CleanReturnType>;
+    
     
     StoreTarget target;
     StoreCases cases;

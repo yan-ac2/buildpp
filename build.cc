@@ -73,7 +73,7 @@ int selfCompile(bool recompile)
     Project rebuild("build",outPath,Project::exe,recompile);
     current = &rebuild;
     rebuild.setCompiler("clang++")
-    .addOptions("-O1 -Wall -Wextra -Wpedantic -Werror -fno-rtti -std=c++20")
+    .addOptions("-O1 -Wall -Wextra -Wpedantic -Werror -fno-rtti -std=c++23")
     .addLdOptions("-fuse-ld=lld")
     .setProjectPath(rootPath)
     .addSourcePath("")
@@ -88,7 +88,7 @@ int selfCompile(bool recompile)
 }
 
 int CompileFile(const std::string_view Name,const std::string_view From,const std::string_view oPath,Project::projectType type,std::span<const std::string_view> options,std::span<const std::string_view> ldoptions,
-    std::span<const std::string_view> IncludePath,std::span<const std::string_view> src,const std::span<const std::string_view> libraryList,bool recompile) 
+    std::span<const std::string_view> IncludePath,std::span<const std::string_view> src,std::span<const std::string_view> libraryList,bool recompile) 
 {
     std::printf("%s",sformat("Compiling {}\nFrom: {}\n" ,Name,From).c_str());
     const std::string rootPath = fs::current_path().string();
@@ -224,7 +224,7 @@ struct Options {
         };
     }
 
-    [[nodiscard]] Options<N + 1> addOptions(std::vector<std::string_view> opt) && {
+    [[nodiscard]] Options<N + 1> addOptions(std::vector<std::string_view> opt) {
         return append_impl(std::move(opt), std::make_index_sequence<N>{});
     }
 
@@ -256,40 +256,42 @@ struct ParsedArgs {
 ParsedArgs parseCommandLine(std::span<const std::string_view> args) {
     ParsedArgs result;
     std::string_view currentFlag;
-    bool inStr = false;
+    bool argsInput = false;
     for (std::string_view arg : args) {
-        bool startsQuote = (!inStr && arg.front() == '<');
-        if (startsQuote) {
-            inStr = true;
-            arg.remove_prefix(1); // Strip leading quote
-        }
-
-        bool endsQuote = (inStr && !arg.empty() && arg.back() == '>');
-        if (endsQuote) {
-            arg.remove_suffix(1); // Strip trailing quote
-        }
-        if (!inStr && !arg.empty() && arg[0] == '-' ) {
+        if(arg.empty()) continue;
+        if (!argsInput && arg[0] == '-' ) {
             currentFlag = arg; // Switch current active flag
+            std::printf("current Flags %*s\n",static_cast<int>(arg.size()),arg.data());
+            argsInput = true;
             continue;
         }
+        std::printf("current %*s\n",static_cast<int>(arg.size()),arg.data());
 
         if (currentFlag == "-P") {
             result.projectName = arg;
-        } else if (currentFlag == "-S") {
+        } 
+        if (currentFlag == "-S") {
             result.sourcePath = arg;
-        } else if (currentFlag == "-C") {
+        }
+        if (currentFlag == "-C") {
             result.sources.push_back(arg);
-        } else if (currentFlag == "-L") {
+        }
+        if (currentFlag == "-L") {
             result.libraries.push_back(arg);
-        } else if (currentFlag == "-I") {
+        }
+        if (currentFlag == "-I") {
             result.libraries.push_back(arg);
-        } else if (currentFlag == "-Ld") {
+        }
+        if (currentFlag == "-Ld") {
             result.ldoptions.push_back(arg);
-        } else if (currentFlag == "-CXX") {
+        }
+        if (currentFlag == "-CXX") {
             result.options.push_back(arg);
-        } else if (currentFlag == "-O") {
+        }
+        if (currentFlag == "-O") {
             result.outputPath = arg;
-        } else if (currentFlag == "-type") {
+        }
+        if (currentFlag == "-type") {
             if (arg == "exe") {
                 result.outType = Project::exe;
             }
@@ -297,9 +299,8 @@ ParsedArgs parseCommandLine(std::span<const std::string_view> args) {
                 result.outType = Project::staticLib;
             }
         }
-        if (endsQuote) {
-            inStr = false;
-        }
+
+        argsInput = false;
     }
 
     return result;

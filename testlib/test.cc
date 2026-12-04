@@ -1,8 +1,8 @@
 #include <cstdio>
 #include <string>
 #include <iostream>
-#include <format>
 #include <charconv>
+#include <functional>
 
 using size_t = __SIZE_TYPE__;
 template<typename T,T v>
@@ -39,7 +39,7 @@ static_assert(isFn<remove_ptr<int(*)()>::type>::value, "is fucntion");
 //static_assert(is_bool<bool>::value, "is bool" );
 static_assert(is_same_t<remove_ptr<int(*)()>::type,int()>::value, "is true");
 //static_assert(is_fn<int>::value, "is fn");
-int Itoa(size_t value, char* buf, size_t size);
+int Itoa(ssize_t value, char* buf, size_t size);
 void Ftoa(double value, char* buf, int precision);
 
 struct char_trait
@@ -166,7 +166,7 @@ class sPtr
 // };
 
 
-int Itoa(size_t value, char* buf, size_t size) {
+int Itoa(ssize_t value, char* buf, size_t size) {
     if (buf == nullptr || size < 2) return -1;
 
     char* p = buf + size - 1; 
@@ -235,7 +235,7 @@ class string {
             char_trait::copy(this->storage.str,str);
         }
     }
-    constexpr string(size_t value)  : len(Itoa(value, storage.str, sizeof(storage.str))) {}
+    constexpr string(ssize_t value)  : len(Itoa(value, storage.str, sizeof(storage.str))) {}
     constexpr string(int value)     : len(Itoa(value, storage.str, sizeof(storage.str))) {}
     constexpr string(float value) {
         this->len = char_trait::len(storage.str);
@@ -585,7 +585,7 @@ constexpr auto addColors(std::string_view str,strColors::colors c) noexcept -> s
 }
 
 
-void intconv(size_t i,char* buff) {
+void intconv(ssize_t i,char* buff) {
     const char* bit = "0123456789ABCDEF";
     buff[0] = '0';
     buff[1] = 'x';
@@ -625,10 +625,16 @@ struct taggedStorage {
 
 template<class tuple_like>
 struct pack_size {};
+template<template <typename Ty,Ty...> class container,typename Ty, Ty... T>
+struct pack_size<container<Ty,T...>> {
+    static constexpr size_t value = sizeof...(T);
+};
 template<template <class...> class container, class... T>
 struct pack_size<container<T...>> {
     static constexpr size_t value = sizeof...(T);
 };
+template<class container>
+inline constexpr size_t pack_size_v = pack_size<container>::value;
 
 // static constexpr auto p_size = pack_size<void>{};
 
@@ -754,15 +760,98 @@ constexpr decltype(auto) get(tup<T...>&& t) {
         return static_cast<indexed_type<I, elem_t, false>&&>(static_cast<tup<T...>&&>(t).storage).data;
     } 
 }
-static_assert(std::is_same_v<std::string,tuple_element_t<3, tup<int,float,char,std::string>>>);
-struct test5 {
-    // tup<int,defaultState> s;
+
+struct keyData {
+    // static constexpr unsigned char value = V;
+    bool isDown = false;
+    bool wasDown = false;
+    bool changed = false;
+
+    using invoke = void(*)(void*,bool);
+    invoke action = nullptr; 
+    void* ptr = nullptr;
+    
+    template<typename F>
+    constexpr void setFn(F&& inFN) {
+        using decay = std::decay_t<F>;
+        static_assert(sizeof(decay) <= 24, "Callable too large for in-place buffer");
+        static_assert(alignof(decay) <= alignof(std::max_align_t), "Alignment mismatch");
+        ptr = new (buffer) decay(std::forward<F>(inFN));
+        
+        action = [](void* ptr,bool destroy) -> void {
+            if (destroy) {
+                return static_cast<decay*>(ptr)->~decay();
+            }
+            return (*static_cast<decay*>(ptr))();
+        };
+    }
+    ~keyData() {
+        if(action) {
+            action(ptr,true);
+        }
+    }
+    void operator ()() {
+        return action(ptr,false);
+    }
+    constexpr void update(bool update) {
+        isDown = update; 
+        changed = (isDown != wasDown);
+        wasDown = isDown;
+    }
+    alignas(std::max_align_t) char buffer[24];
 };
+template <typename Ret>
+struct task {
+    using destroy_t = void(*)(void*);
+    using invoke = Ret(*)(void*);
+    
+    unsigned char buffer[128];
+    invoke action = nullptr;
+    template<typename Fn>
+    constexpr task(Fn&& fn) {
+        using decay = std::decay_t<Fn>;
+        destroy_t des = [](void* ptr) -> void{
+            std::cout << "destroy\n";
+            return static_cast<decay*>(ptr)->~decay();
+            
+        };
+        static_assert(sizeof(decay) <= sizeof(buffer) - sizeof(des), "Callable too large for in-place buffer");
+        static_assert(alignof(decay) <= alignof(std::max_align_t), "Alignment mismatch");
+        
+        ::new (buffer) destroy_t(des);
+        ::new (buffer + sizeof des) decay(std::forward<Fn>(fn));
+        // action = [](void* ptr) -> Ret {
+        //     // return (*static_cast<decay*>(ptr))();
+        // };
+    }
+    constexpr ~task() {
+        auto d = *static_cast<destroy_t*>(static_cast<void*>(buffer));
+        d(buffer);
+    }
+    constexpr Ret run() {
+        return action(buffer);
+    }
+
+};
+struct test2 {
+    constexpr ~test2() {
+        std::cout << "destroy test2\n";
+    }
+};
+
 int main() {
+    task<int> fn ([s=std::array<int,10>{},st = test2{}](int v) {
+        for(auto i : s) std::cout << i ;
+        return v;
+    });
+    auto v = fn.run();
+    std::cout << v << "\n";
     // constexpr test5 s;
 
     // static_assert((s | p_size) == 3);
-    auto&& [sb, a] = tup{1,1.2f};
+    auto tt = tup{1,1.2f};
+    auto&& [sb, a] = tt;
+    static_assert(p_size<decltype(std::make_index_sequence<8>{})> == 8);
     // sb += 100;
     union TaggedUnion {
         
@@ -781,9 +870,11 @@ int main() {
     };
     // Activate and write to storage1
     u.storage2 = 42.f;
-
+    char buf[12];
+    intconv(u.storage2, buf);
     // Standard-layout types sharing a common initial sequence allow reading 'active'
     auto is_active = u.active; 
+    std::cout << "Hex: " << buf << "\n"; // Output: true
     std::cout << "Active: " << is_active << "\n"; // Output: true
     std::cout << "Value: " << u.storage2 << "\n";  // Output: 42
     std::cout << "Value: " << sb << "\n";  // Output: 42
