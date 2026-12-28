@@ -1,25 +1,47 @@
 #include <cstddef>
 #include <cstdio>
 #include <string_view>
+#include <string>
 #include <type_traits>
-#include <variant>
 #include <tuple>
+#include <utility>
 
 namespace detail {
     using namespace std;
+    
+    // template<typename T> 
+    // using fwd_t = conditional_t<is_lvalue_reference_v<T>, T, T&&>;
+
+    template <typename T, typename U>
+    using const_ref_copy = std::conditional_t<
+    is_const_v<T> || is_const_v<U>,
+    const U,
+    U
+    >;
+    template <typename T, typename U>
+    using override_ref = std::conditional_t<
+        is_rvalue_reference_v<T>,
+        remove_reference_t<U>&&,
+        U&
+    >;
+    template <typename T, typename U>
+    using fwd_like_t = override_ref<remove_reference_t<T>,const_ref_copy<remove_reference_t<T>,remove_reference_t<U>>>;
+    
+    // template<typename T>
+    // using move_t = remove_reference_t<T>&&;
 
     // template <size_t N>
     // StaticString(const char (&)[N]) -> StaticString<N>;
-    constexpr unsigned int fnv1a_hash(const char* str, size_t length) noexcept {
-        size_t hash = static_cast<size_t>(2166136261U);
-        const size_t prime = static_cast<size_t>(16777619U);
-        
-        for (size_t i = 0; i < length; ++i) {
-            hash ^= static_cast<size_t>(str[i]);
-            hash *= prime;
+    inline constexpr unsigned int fnv1a_hash(const char* s, size_t len) noexcept {
+        size_t hash = static_cast<size_t>(0x811c9dc5);
+        const size_t prime = static_cast<size_t>(0x01000193);
+        const char* const end {s + len};
+        for (; s < end; ++s) {
+            (hash ^= static_cast<size_t>(*s)) *= prime;
         }
         return hash;
     }
+    static_assert(fnv1a_hash("foobar",6) == 0xbf9cf968, "foobar 32-bit mismatch");
 
     struct StaticLabel {
         const unsigned int hash{0};
@@ -76,45 +98,34 @@ namespace detail {
 
     };
 
-    
-    template<class tuple_like>
-    struct pack_size {};
-    template<template <typename Ty,Ty...> class container,typename Ty, Ty... T>
-    struct pack_size<container<Ty,T...>> {
-        static constexpr size_t value = sizeof...(T);
-    };
-    template<template <class...> class container, class... T>
-    struct pack_size<container<T...>> {
-        static constexpr size_t value = sizeof...(T);
-    };
-    template<class container>
-    inline constexpr size_t pack_size_v = pack_size<container>::value;
+    template<typename T>
+    inline constexpr size_t pack_size_v = 0;
+    template <template <typename...> class Container, typename... Ts>
+    inline constexpr std::size_t pack_size_v<Container<Ts...>> = sizeof...(Ts);
+    template <template <typename T, T...> class Container, typename T, T... Vs>
+    inline constexpr std::size_t pack_size_v<Container<T, Vs...>> = sizeof...(Vs);
     
     namespace tuple_util {
 
         // Equivalent operator version
         template <size_t... Is1, size_t... Is2>
-        constexpr auto operator+(index_sequence<Is1...>&&, index_sequence<Is2...>&&) {
+        inline constexpr auto operator+(index_sequence<Is1...>&&, index_sequence<Is2...>&&) {
             return index_sequence<Is1..., Is2...>{};
-        }
-        template<typename Tuplea1>
-        constexpr auto matching_index_tuple() {
-
         }
         
         // 1. Count how many times TargetType appeared in TupleA BEFORE position UpToIdx
         template <typename TargetType, typename TupleA, size_t UpToIdx>
-        constexpr size_t count_previous_occurrences() {
-            return []<size_t... Is>(index_sequence<Is...>) {
+        inline constexpr size_t count_previous_occurrences {
+            []<size_t... Is>(index_sequence<Is...>) {
                 return ((is_same_v<
                     TargetType,
                     remove_cvref_t<tuple_element_t<Is, TupleA>>
                 > ? 1 : 0) + ... + 0);
-            }(make_index_sequence<UpToIdx>{});
-        }
+            }(make_index_sequence<UpToIdx>{})
+        };
 
         template <typename TargetType, typename Tuple,size_t TargetOccurrence, size_t CurrentIdx = 0>
-        constexpr size_t find_matching_context_index() {
+        inline constexpr size_t find_matching_context_index {[]{
             constexpr size_t TupleSize = tuple_size_v<Tuple>;
             
             if constexpr (CurrentIdx >= TupleSize) {
@@ -131,13 +142,12 @@ namespace detail {
                     //         TargetType, Tuple, TargetOccurrence, CurrentIdx + 1>();
                     // }
                 } else {
-                    return find_matching_context_index<
-                        TargetType, Tuple, TargetOccurrence, CurrentIdx + 1>();
+                    return find_matching_context_index<TargetType, Tuple, TargetOccurrence, CurrentIdx + 1>();
                 }
             }
-        }
+        }()};
         template <typename TargetType, typename Tuple, size_t TargetOccurrence,size_t CurrentIdx = 0, size_t FoundCount = 0>
-        constexpr size_t find_nth_matching_context_index() {
+        inline constexpr size_t find_nth_matching_context_index { []{
             constexpr size_t TupleSize = tuple_size_v<Tuple>;
             
             if constexpr (CurrentIdx >= TupleSize) {
@@ -148,20 +158,18 @@ namespace detail {
                 
                 if constexpr (is_same_v<TargetType, ElementType>) {
                     if constexpr (FoundCount == TargetOccurrence) {
-                        return CurrentIdx; // FOUND MATCH
+                        return CurrentIdx;
                     } else {
-                        return find_nth_matching_context_index<
-                            TargetType, Tuple, TargetOccurrence, CurrentIdx + 1, FoundCount + 1>();
+                        return find_nth_matching_context_index<TargetType, Tuple, TargetOccurrence, CurrentIdx + 1, FoundCount + 1>;
                     }
                 } else {
-                    return find_nth_matching_context_index<
-                        TargetType, Tuple, TargetOccurrence, CurrentIdx + 1, FoundCount>();
+                    return find_nth_matching_context_index<TargetType, Tuple, TargetOccurrence, CurrentIdx + 1, FoundCount>;
                 }
             }
-        }
+        }()};
 
         template <typename TupleA, typename TupleB>
-        constexpr auto cross_index_type() {
+        inline constexpr auto cross_index_type{ []{
             constexpr size_t SizeA = tuple_size_v<TupleA>;
 
             return []<size_t... IsA>(index_sequence<IsA...>) {
@@ -169,8 +177,8 @@ namespace detail {
                 auto map_parameter = []<size_t IdxA>() {
                     using CleanTypeA = remove_cvref_t<tuple_element_t<IdxA, TupleA>>;
                     
-                    constexpr size_t Occurrence = count_previous_occurrences<CleanTypeA, TupleA, IdxA>();
-                    constexpr size_t MatchedIdxB = find_nth_matching_context_index<CleanTypeA, TupleB, Occurrence>();
+                    constexpr size_t Occurrence = count_previous_occurrences<CleanTypeA, TupleA, IdxA>;
+                    constexpr size_t MatchedIdxB = find_nth_matching_context_index<CleanTypeA, TupleB, Occurrence>;
 
                     return conditional_t<
                     MatchedIdxB != static_cast<size_t>(-1), 
@@ -181,36 +189,55 @@ namespace detail {
                 return (map_parameter.template operator()<IsA>() + ... + index_sequence<>{});
 
             }(make_index_sequence<SizeA>{});
-        }
-        template <typename TupleA, typename TupleB>
-        constexpr auto cross_index_type2() {
-            constexpr size_t SizeA = tuple_size_v<TupleA>;
+        }()};
+        template <typename T, T Value>
+        inline constexpr T compiletime {Value};
+        template <size_t Val,typename T, T... Filter>
+        inline constexpr bool is_in_sequence {((Val == Filter) || ...)};
+        
+        template <typename T,typename T2>
+        inline constexpr decltype(auto) filter_sequence {T{}};
+        template <size_t... Vs,size_t... Filter>
+        inline constexpr decltype(auto) filter_sequence<index_sequence<Vs...>,index_sequence<Filter...>> {
+            (conditional_t<is_in_sequence<Vs,size_t,Filter...>,
+                index_sequence<>,
+                index_sequence<Vs>
+            >{} + ... + index_sequence<>{})
+        };
+        
+        // template<typename Is,size_t... Filter>
+        // inline constexpr decltype(auto) remove_from_index = Is{};
+        template<size_t... Filter,size_t... Vs>
+        inline constexpr auto remove_from_index(index_sequence<Vs...>) {return filter_sequence<index_sequence<Vs...>,index_sequence<Filter...>>;}
 
-            return []<size_t... IsA>(index_sequence<IsA...>) {
-                
-                auto map_parameter = []<size_t IdxA>() {
-                    using CleanTypeA = remove_cvref_t<tuple_element_t<IdxA, TupleA>>;
-                    
-                    // Determine occurrence index for duplicate parameters in TupleA
-                    // constexpr used_std::size_t Occurrence = count_previous_occurrences<CleanTypeA, TupleA, IdxA>();
-                    constexpr size_t MatchedIdxB = find_matching_context_index<CleanTypeA, TupleB, IdxA>();
-                    // static_assert(MatchedIdxB != static_cast<used_std::size_t>(-1), "Out of bound" );
-                    return conditional_t<
-                    MatchedIdxB != static_cast<size_t>(-1), 
-                    index_sequence<MatchedIdxB>, 
-                    index_sequence<>>{};
-                };
-
-                return (map_parameter.template operator()<IsA>() + ... + index_sequence<>{});
- 
-            }(make_index_sequence<SizeA>{});
-        }
+        template<typename Tuple,typename Is,auto... I>
+        inline constexpr decltype(auto) get_types2 = Tuple{};
+        template <typename Tuple,size_t... Filter>
+        inline constexpr decltype(auto) get_types2<Tuple,index_sequence<Filter...>> {
+            tuple<tuple_element_t<Filter, Tuple>...>{}
+        };
+        template <typename Tuple,size_t... Filter>
+        inline constexpr decltype(auto) get_types2<Tuple,size_t,Filter...> {
+            tuple<tuple_element_t<Filter, Tuple>...>{}
+        };
     }
-
+    template<typename Tuple,typename Is>
+    using type_from_sequence = decltype(tuple_util::get_types2<Tuple,Is>); 
+    
+    template<typename Tuple,size_t... V>
+    using type_from_index = decltype(tuple_util::get_types2<Tuple,size_t,V...>); 
+     
+    template<typename Is,size_t... Filter>
+    using remove_from_sequence = decltype(tuple_util::remove_from_index<Filter...>(Is{})); 
+    
+    template<typename Tuple,size_t... V>
+    using type_from_index_invert = remove_const_t<decltype(tuple_util::get_types2<Tuple,remove_from_sequence<decltype(make_index_sequence<pack_size_v<Tuple>>{}), V...>>)>; 
+    
+    using testt = tuple<int,char,float>; 
+    static_assert(is_same_v<type_from_index_invert<testt,0,2>, tuple<char>>);
+    static_assert(is_same_v<remove_from_sequence<index_sequence<1,2,3>, 2>, index_sequence<1,3>>);
     template <typename TupleA, typename TupleB>
-    using get_indices_from_t = decltype(
-        tuple_util::cross_index_type<TupleA, TupleB>()
-    );
+    using get_indices_from_t = remove_cvref_t<decltype(tuple_util::cross_index_type<TupleA, TupleB>)>;
     
     template <typename TupleA, typename TupleB>
     constexpr auto count_total_matches_t = pack_size_v<get_indices_from_t<TupleA, TupleB>>;
@@ -218,36 +245,33 @@ namespace detail {
     template <typename TupleA, typename TupleB>
     constexpr bool is_one_matching_index_t = (count_total_matches_t<TupleA, TupleB> == 1);
 
-    
-    using Tuple1 = tuple<int, short, char, float, double,short,int>;
-    using Tuple2 = tuple<short,int>;
-    using test_matchCoord = get_indices_from_t<Tuple2,Tuple1>;
-    static_assert(is_same_v<test_matchCoord,index_sequence<1,0>> && count_total_matches_t<Tuple2, Tuple1> == 2);
-
-
-    template <auto Accessor, auto Value, typename Tuple,size_t... Is>
-    inline constexpr size_t find_index(index_sequence<Is...>) {
-        using CleanTuple = remove_cvref_t<Tuple>;
-        size_t found_index = tuple_size_v<CleanTuple>;
-        auto getWithLabel = [&]<size_t Idx>(){
-            using element = remove_cvref_t<tuple_element_t<Idx, CleanTuple>>;
-            if constexpr ( requires (element tt) { tt.label;}) {
-                if (Accessor.template operator()<element>() == Value) {
-                    found_index = Idx;
-                    return true;
+    template <auto Accessor, auto Value, typename Tuple,typename Is = void,size_t... Idx>
+    inline constexpr size_t find_index { static_cast<size_t>(-1) };
+    template <auto Accessor, auto Value, typename Tuple,size_t... I>
+    inline constexpr size_t find_index<Accessor,Value,Tuple,index_sequence<I...>> { 
+        []{
+            using CleanTuple = remove_cvref_t<Tuple>;
+            size_t found_index = tuple_size_v<CleanTuple>;
+            auto getWithLabel = [&]<size_t Idx>(){
+                using element = remove_cvref_t<tuple_element_t<Idx, CleanTuple>>;
+                if constexpr ( requires (element tt) { tt.label;}) {
+                    if (Accessor.template operator()<element>() == Value) {
+                        found_index = Idx;
+                        return true;
+                    } else {
+                        return false;
+                    }
                 } else {
                     return false;
                 }
-            } else {
-                return false;
-            }
-        };
-        (getWithLabel.template operator()<Is>() || ...);
-        return found_index;
-    }
-    
+            };
+            (getWithLabel.template operator()<I>() || ...);
+            return found_index;
+        }()
+    };
+
     template <auto Accessor, auto Value, typename Tuple>
-    inline constexpr size_t find_index_v =  find_index<Accessor,Value,remove_cvref_t<Tuple>>(make_index_sequence<tuple_size_v<remove_cvref_t<Tuple>>>{});
+    inline constexpr size_t find_index_v =  find_index<Accessor,Value,remove_cvref_t<Tuple>,make_index_sequence<tuple_size_v<Tuple>>>;
 
     template <auto Accessor,typename T,typename CasesTuple, size_t... Is>
     inline constexpr size_t find_by_value(T target_hash, index_sequence<Is...>) {
@@ -267,22 +291,20 @@ namespace detail {
             }
         };
         (getWithLabel.template operator()<Is>() || ...);
-        // ((Accessor.template operator()<remove_cvref_t<tuple_element_t<Is, CleanTuple>>>() == target_hash ? (found_index = Is) : 0) or ...);
-        
         return found_index;
     }
     
-    template<typename Fn,typename Class,typename Tuple ,size_t... I>
+    template<typename Fn,class Class,typename Tuple ,size_t... I>
     inline constexpr decltype(auto) apply_index (const Fn& fn,const Class& c,Tuple& t,index_sequence<I...>) 
     noexcept(noexcept((c.*fn)(get<I>(t)...))) 
     {
         return (c.*fn)(get<I>(t)...);
     }
-    template<typename Fn,typename F,typename Tuple ,size_t... I> requires (!is_class_v<F> && !is_member_function_pointer_v<Fn>)
-    inline constexpr decltype(auto) apply_index (Fn&& fn,F&& first,Tuple& t,index_sequence<I...>) 
-    noexcept(noexcept((fn)(first,get<I>(t)...))) 
+    template<typename Fn,typename... F,typename Tuple ,size_t... I> requires ((!(is_class_v<F> && !is_member_function_pointer_v<Fn>) &&...))
+    inline constexpr decltype(auto) apply_index (Fn&& fn,F&&... first,Tuple& t,index_sequence<I...>) 
+    noexcept(noexcept(forward<Fn>>(fn)(forward(first)...,get<I>(t)...))) 
     {
-        return (fn)(first,get<I>(t)...);
+        return forward<Fn>(fn)(forward<F>(first)...,get<I>(t)...);
     }
     template<typename Fn,typename Tuple ,size_t... I>
     inline constexpr decltype(auto) apply_index (Fn&& fn,Tuple& t,index_sequence<I...>) 
@@ -343,7 +365,7 @@ namespace detail {
         : function_traits_base<Ret, Args...> {                                              \
         using class_type = Class;                                                           \
         using fn_type    = Ret (Class::*)(Args...) QUALIFIERS;                              \
-        using args_tuple_class_temp = tuple<Class*, decay_t<Args>...>;  \
+        using args_tuple_class_temp = tuple<Class*, decay_t<Args>...>;                      \
         static constexpr bool is_function        = false;                                   \
         static constexpr bool is_member_function = true;                                    \
         static constexpr bool is_noexcept        = NOEXCEPT_VAL;                            \
@@ -368,13 +390,11 @@ namespace detail {
 
     #undef DEFINE_MEMBER_FUNCTION_TRAITS
 
-    // 5. Callable traits dispatcher
     template <typename T, typename = void>
     struct callable_traits {
         using type = function_traits<T>;
     };
 
-    // Specialization for Lambdas / Functors with operator()
     template <typename T>
     struct callable_traits<T, void_t<decltype(&remove_cvref_t<T>::operator())>> {
         using type = typename callable_traits<decltype(&remove_cvref_t<T>::operator())>::type;
@@ -383,7 +403,32 @@ namespace detail {
     template <typename T>
     using callable_traits_t = typename callable_traits<remove_cvref_t<T>>::type;
 
-    
+    // template <typename T>
+    // struct get_ref {
+    //     using type = std::conditional_t<std::is_scalar_v<T>,const T,const T&>;
+    // };
+
+    // template <>
+    // struct get_ref<void> {
+    //     using type = void;
+    // };
+
+    // template <typename T>
+    // struct get_ref<T&> {
+    //     using type = std::conditional_t<std::is_scalar_v<T>,const T,const T&>;
+    // };
+    // template <typename T>
+    // struct get_ref<T&&> {
+    //     using type = const T&&;
+    // };
+    // template <typename T> requires (!is_lvalue_reference_v<remove_reference_t<T>>)
+    // struct get_ref<T> {
+    //     using type = const T;
+    // };
+
+
+    // template<typename T>
+    // using get_ref_t = typename get_ref<T>::type;
 
     enum class FlowKind : int {
         Terminal,   
@@ -393,9 +438,12 @@ namespace detail {
     };
 
 
-    struct DefaultState { constexpr DefaultState() = default; };
+    struct DefaultState {};
     struct Wildcard {};
-
+    // template<>
+    // struct get_ref<DefaultState> {
+    //     using type = DefaultState;
+    // };
     template<typename T>
     struct TypePred {
         using type = T;
@@ -403,10 +451,10 @@ namespace detail {
 
 
     template <typename T>
-    struct is_type_pred : false_type {};
+    inline constexpr bool is_type_pred = false_type{};
 
     template <typename T>
-    struct is_type_pred<TypePred<T>> : true_type {};
+    inline constexpr bool is_type_pred<TypePred<T>> = true_type{};
 
     template <FlowKind Kind>
     struct SignalBase {
@@ -441,15 +489,15 @@ namespace detail {
 
     namespace concepts {
         template <typename T>
-        struct is_range_inst : false_type {};
+        inline constexpr bool is_range_inst = false_type{};
         
         template <OperationType iType,typename T>
-        struct is_range_inst<Interval_t<iType,T>> : true_type {};
+        inline constexpr bool is_range_inst<Interval_t<iType,T>> = true_type{};
         
         template <typename T>
-        concept is_range_instance = is_range_inst<remove_cvref_t<T>>::value;
+        concept is_range_instance = is_range_inst<remove_cvref_t<T>>;
     }
-
+    
     template <OperationType Op, concepts::is_range_instance Range1,concepts::is_range_instance Range2>
     struct IntervalCompound;
     template <OperationType iType = OperationType::None, typename T = DefaultState> 
@@ -459,11 +507,11 @@ namespace detail {
         using this_type = Interval_t<iType,T>;
         static constexpr auto op = iType;
         static constexpr auto arr_size = op > unary ? 2 : 1;
-        T data[arr_size];
-        
-        constexpr Interval_t(this_type&& other) noexcept requires (op < unary) : data{other.data[0]} {}
-        constexpr Interval_t(this_type&& other) noexcept requires (op > unary) : data{other.data[0],other.data[1]} {}
+        using storage_t = T[arr_size];
+        storage_t data;
+        constexpr Interval_t(this_type&& other) noexcept requires (op < unary) : data(other.data[0]) {}
         constexpr Interval_t(const this_type& other) noexcept requires (op < unary) : data{other.data[0]} {}
+        constexpr Interval_t(this_type&& other) noexcept requires (op > unary) : data{other.data[0],other.data[1]} {}
         constexpr Interval_t(const this_type& other) noexcept requires (op > unary) : data{other.data[0],other.data[1]} {}
         
         constexpr Interval_t() noexcept : data{} {}
@@ -633,7 +681,7 @@ namespace detail {
         Range2 rhs;
         
         constexpr IntervalCompound(Range1&& l,Range2&& r) 
-        : lhs(static_cast<Range1&&>(l)) ,rhs(static_cast<Range2&&>(r)) {}
+        : lhs(detail::forward<Range1>(l)) ,rhs(detail::forward<Range2>(r)) {}
 
         template <typename Target>
         constexpr bool contains(Target target) const noexcept {
@@ -672,57 +720,209 @@ namespace detail {
         concept IsDynamicGotoSignal = IsGotoSignal<T> and !IsStaticGotoSignal<T>;
         
         template <typename T>
-        concept isTypePred = is_type_pred<T>::value;
+        concept isTypePred = is_type_pred<T>;
         template <typename T,typename R>
-        concept ContainsRange = requires (T r,R v) {
+        concept ContainsPred = requires (T r,R v) {
             {r.contains(v)} -> convertible_to<bool>;
         };
 
     }
-    
-
-    template <auto Fn, OperationType Op = OperationType::None,auto...> struct Pattern;
-    // template <auto Fn, OperationType Op = OperationType::None> struct Pattern_construct;
-    template <auto Fn, OperationType Op,size_t... I> requires (!callable_traits_t<decltype(Fn)>::is_member_function)
-    struct Pattern<Fn,Op,0,I...> {
-        using enum OperationType;
+    template <typename retTuple,size_t diff,size_t... I,typename...T,size_t... Idx>
+    constexpr retTuple unordered_tuple(index_sequence<I...>,index_sequence<Idx...>,auto&& c,T&&... args) {
+        retTuple temp;
+        ((get<Idx>(temp) = detail::forward<T>(args)),...);
+        ((get<I>(temp) = detail::forward<decltype(get<I - diff>(c)),tuple_element_t<I - diff, remove_cvref_t<decltype(c)> >>(get<I - diff>(c))),...);
+        return temp;
+    }
+    template <auto Fn,size_t... I> 
+    struct bind_fn{
         using Traits = callable_traits_t<decltype(Fn)>; 
+        using TempTuple = typename Traits::args_tuple_temp;
+        using FilterTuple = type_from_index_invert<TempTuple,I...>;
+        template<size_t Idx>
+        using Args_t = tuple_element_t<Idx, TempTuple>;
+        using index = remove_from_sequence<make_index_sequence<Traits::argc>, I...>;
         static constexpr bool has_args {Traits::argc > 0};
-        using TempArgs = conditional_t<has_args,typename Traits::args_tuple_temp, Wildcard>;
-        const TempArgs c{};
-        const Interval_t<Op, typename Traits::return_type> p{};
+        using TempArgs = conditional_t<has_args,tuple<Args_t<I>...>, Wildcard>;
+        static constexpr size_t diff {Traits::argc - sizeof...(I)};
+        template<size_t Idx>
+        static constexpr size_t get_idx {Idx > 1 ? Idx - diff : 0};
         
-        template<typename T>
-        constexpr bool contains(T&& args) const noexcept requires (Op != None) {
-            static_assert(is_same_v<typename Traits::args_tuple , tuple<T,tuple_element_t<I, TempArgs>...>>
-                ,"Different args input"
-            );
-            return p.contains(apply_index(Fn,args,c,index_sequence<I...>{}));
-        }
-    };
-    template <auto Fn, OperationType Op,size_t... I> requires (callable_traits_t<decltype(Fn)>::is_member_function)
-    struct Pattern<Fn,Op,0,I...> {
-        using enum OperationType;
-        using Traits = callable_traits_t<decltype(Fn)>;
-        static constexpr bool has_args {Traits::argc > 0};
-        using TempArgs = conditional_t<has_args,typename Traits::args_tuple_temp, Wildcard>;
         const TempArgs c{};
-        const Interval_t<Op, typename Traits::return_type> p{};
-        constexpr bool contains(const Traits::class_type& ins) const noexcept requires (Op != None) {
-            if constexpr(has_args) return p.contains(apply_index(Fn,ins,c,make_index_sequence<Traits::argc>()));
-            else return p.contains((ins.*Fn)());
+        
+        template<typename... T>
+        constexpr Traits::return_type invoke(T&&... args) noexcept {
+            if constexpr(is_same_v<tuple<decay_t<T>...>, TempTuple>) {
+                return (Fn)(detail::forward<T>(args)...);
+            } else
+            if constexpr(is_same_v<tuple<decay_t<T>...,Args_t<I>...>, TempTuple>) {
+                return (Fn)(detail::forward<T>(args)...,get<get_idx<I>>(c)...);
+            } else 
+            if constexpr(is_same_v<tuple<Args_t<I>...,decay_t<T>...>, TempTuple>) {
+                return (Fn)(get<get_idx<I>>(c)...,detail::forward<T>(args)...);
+            } else 
+            if constexpr(is_same_v<tuple<Args_t<I>...>, TempTuple>) {
+                return (Fn)(get<get_idx<I>>(c)...);
+            } else 
+            {
+                return [temp = unordered_tuple<TempTuple,diff>(index_sequence<I...>{},index{},c,detail::forward<T>(args)...)]<size_t... Id>(index_sequence<Id...>){
+                    return (Fn)(get<Id>(temp)...);
+                }(make_index_sequence<Traits::argc>{});
+            }
+                __builtin_unreachable();
+        }
+        template<typename... T>
+        constexpr Traits::return_type invoke(T&&... args) const noexcept {
+            if constexpr(is_same_v<tuple<decay_t<T>...>, TempTuple>) {
+                return (Fn)(detail::forward<T>(args)...);
+            } else
+            if constexpr(is_same_v<tuple<decay_t<T>...,Args_t<I>...>, TempTuple>) {
+                return (Fn)(detail::forward<T>(args)...,get<get_idx<I>>(c)...);
+            } else 
+            if constexpr(is_same_v<tuple<Args_t<I>...,decay_t<T>...>, TempTuple>) {
+                return (Fn)(get<get_idx<I>>(c)...,detail::forward<T>(args)...);
+            } else 
+            if constexpr(is_same_v<tuple<Args_t<I>...>, TempTuple>) {
+                return (Fn)(get<get_idx<I>>(c)...);
+            } else 
+            {
+                return [temp = unordered_tuple<TempTuple,diff>(index_sequence<I...>{},index{},c,detail::forward<T>(args)...)]<size_t... Id>(index_sequence<Id...>){
+                    return (Fn)(get<Id>(temp)...);
+                }(make_index_sequence<Traits::argc>{});
+            }
+                __builtin_unreachable();
+        }
+        
+        template<typename... T>
+        constexpr Traits::return_type operator()(T&&... args) noexcept {
+            return invoke(detail::forward<T>(args)...);
+        }
+        template<typename... T>
+        constexpr Traits::return_type operator()(T&&... args) const noexcept {
+            return invoke(detail::forward<T>(args)...);
         }
     };
-    
-    template <typename ClassType, typename MemType, MemType ClassType::*Field, OperationType Op> requires (!is_member_function_pointer_v<decltype(Field)>) 
-    struct Pattern<Field,Op> {
-        using enum OperationType;
-        const Interval_t<Op, MemType> p{};
+    template <auto Fn,size_t... I> requires (callable_traits_t<decltype(Fn)>::is_member_function && !is_class_v<decltype(Fn)>) 
+    struct bind_fn<Fn,I...>{
+        using Traits = callable_traits_t<decltype(Fn)>; 
+        using TempTuple = typename Traits::args_tuple_temp;
+        using FilterTuple = type_from_index_invert<TempTuple,I...>;
+        template<size_t Idx>
+        using Args_t = tuple_element_t<Idx, TempTuple>;
+        using index = remove_from_sequence<make_index_sequence<Traits::argc>, I...>;
+        static constexpr bool has_args {Traits::argc > 0};
+        using TempArgs = conditional_t<has_args,tuple<Args_t<I>...>, Wildcard>;
+        static constexpr size_t diff {Traits::argc - sizeof...(I)};
+        template<size_t Idx>
+        static constexpr size_t get_idx {Idx > 1 ? Idx - diff : 0};
+        
+        const TempArgs c{};
+        
+        template<typename... T>
+        constexpr Traits::return_type invoke(const Traits::class_type& ins,T&&... args) noexcept {
+            if constexpr(is_same_v<tuple<decay_t<T>...>, TempTuple>) {
+                return (ins.*Fn)(detail::forward<T>(args)...);
+            } else
+            if constexpr(is_same_v<tuple<decay_t<T>...,Args_t<I>...>, TempTuple>) {
+                return (ins.*Fn)(detail::forward<T>(args)...,get<get_idx<I>>(c)...);
+            } else 
+            if constexpr(is_same_v<tuple<Args_t<I>...,decay_t<T>...>, TempTuple>) {
+                return (ins.*Fn)(get<get_idx<I>>(c)...,detail::forward<T>(args)...);
+            } else 
+            if constexpr(is_same_v<tuple<Args_t<I>...>, TempTuple>) {
+                return (ins.*Fn)(get<get_idx<I>>(c)...);
+            } else 
+            {
+                return [&ins,temp = unordered_tuple<TempTuple,diff>(index_sequence<I...>{},index{},c,detail::forward<T>(args)...)]<size_t... Id>(index_sequence<Id...>){
+                    return (ins.*Fn)(get<Id>(temp)...);
+                }(make_index_sequence<Traits::argc>{});
+            }
+                __builtin_unreachable();
+        }
+        template<typename... T>
+        constexpr Traits::return_type invoke(const Traits::class_type& ins,T&&... args) const noexcept {
+            if constexpr(is_same_v<tuple<decay_t<T>...>, TempTuple>) {
+                return (ins.*Fn)(detail::forward<T>(args)...);
+            } else
+            if constexpr(is_same_v<tuple<decay_t<T>...,Args_t<I>...>, TempTuple>) {
+                return (ins.*Fn)(detail::forward<T>(args)...,get<get_idx<I>>(c)...);
+            } else 
+            if constexpr(is_same_v<tuple<Args_t<I>...,decay_t<T>...>, TempTuple>) {
+                return (ins.*Fn)(get<get_idx<I>>(c)...,detail::forward<T>(args)...);
+            } else 
+            if constexpr(is_same_v<tuple<Args_t<I>...>, TempTuple>) {
+                return (ins.*Fn)(get<get_idx<I>>(c)...);
+            } else 
+            {
+                return [&ins,temp = unordered_tuple<TempTuple,diff>(index_sequence<I...>{},index{},c,detail::forward<T>(args)...)]<size_t... Id>(index_sequence<Id...>){
+                    return (ins.*Fn)(get<Id>(temp)...);
+                }(make_index_sequence<Traits::argc>{});
+            }
+                __builtin_unreachable();
+        }
+        
+        template<typename... T>
+        constexpr Traits::return_type operator()(const Traits::class_type& ins,T&&... args) noexcept {
+            return invoke(ins,detail::forward<T>(args)...);
+        }
+        template<typename... T>
+        constexpr Traits::return_type operator()(const Traits::class_type& ins,T&&... args) const noexcept {
+            return invoke(ins,detail::forward<T>(args)...);
+        }
+    };
+    template <auto Fn> 
+    struct bind_fn<Fn>{
+        using Traits = callable_traits_t<decltype(Fn)>; 
+        using TempTuple = typename Traits::args_tuple_temp;
+        static constexpr bool has_args {Traits::argc > 0};
 
-        constexpr bool contains(const ClassType& target) const noexcept requires (Op != None) {
-            return p.contains(target.*Field);
+        template<typename... T>
+        constexpr Traits::return_type invoke(T&&... args) noexcept {
+            return Fn(detail::forward<T>(args)...);
+        }
+        template<typename... T>
+        constexpr Traits::return_type invoke(T&&... args) const noexcept {
+            return Fn(detail::forward<T>(args)...);
+        }
+        
+        template<typename... T>
+        constexpr Traits::return_type operator()(T&&... args) noexcept {
+            return invoke(detail::forward<T>(args)...);
+        }
+        template<typename... T>
+        constexpr Traits::return_type operator()(T&&... args) const noexcept {
+            return invoke(detail::forward<T>(args)...);
         }
     };
+
+    template <auto Fn> requires (callable_traits_t<decltype(Fn)>::is_member_function && !is_class_v<decltype(Fn)>) 
+    struct bind_fn<Fn>{
+        using Traits = callable_traits_t<decltype(Fn)>; 
+        using TempTuple = typename Traits::args_tuple_temp;
+        static constexpr bool has_args {Traits::argc > 0};
+
+        template<typename... T>
+        constexpr Traits::return_type invoke(const Traits::class_type& ins, T&&... args) noexcept {
+            static_assert(is_same_v<TempTuple, tuple<T...>>,"Different Args Input");
+            return (ins.*Fn)(detail::forward<T>(args)...);
+        }
+        template<typename... T>
+        constexpr Traits::return_type invoke(const Traits::class_type& ins, T&&... args) const noexcept {
+            static_assert(is_same_v<TempTuple, tuple<decay_t<T>...>>,"Different Args Input");
+            return (ins.*Fn)(detail::forward<T>(args)...);
+        }
+        
+        
+        template<typename... T>
+        constexpr Traits::return_type operator()(const Traits::class_type& ins,T&&... args) noexcept {
+            return invoke(ins,detail::forward<T>(args)...);
+        }
+        template<typename... T>
+        constexpr Traits::return_type operator()(const Traits::class_type& ins,T&&... args) const noexcept {
+            return invoke(ins,detail::forward<T>(args)...);
+        }
+    };
+
     template<size_t I,typename T = DefaultState>
     struct bind_to {
         using type = T;
@@ -733,95 +933,578 @@ namespace detail {
             return bind_to<I,Ty>{v};
         } 
     };
-
-    template <auto Fn, OperationType Op,auto... I> 
-    struct Pattern_construct {
+    
+    template<typename T>
+    inline constexpr bool is_binder = false_type{};
+    template<size_t I,typename T>
+    inline constexpr bool is_binder<bind_to<I,T>> = true_type{};
+    template<typename T>
+    concept Binder = is_binder<T>;
+    enum class Pattern_type {
+        None,
+        Free_function,
+        Binded_Free_function,
+        Member_function,
+        Binded_Member_function,
+        Class_field,
+        Instanced_Class_field,
+        Instanced_Member_function,
+        Binded_Instanced_Member_function,
+        Functor,
+        Binded_Functor,
+    };
+    
+    template <auto Fn, OperationType Op = OperationType::None,Pattern_type T = Pattern_type::None,size_t...> struct Pattern;
+    template <auto Fn, OperationType Op,Pattern_type T,size_t... I> struct Pattern_construct;
+    template <auto Fn, OperationType Op,size_t... I>
+    struct Pattern<Fn,Op,Pattern_type::Free_function,I...> {
         using enum OperationType;
-        using pTraits = callable_traits_t<decltype(Fn)>;
-        using TempArgs = conditional_t<(pTraits::argc > 0),typename pTraits::args_tuple_temp, Wildcard>; 
-        const TempArgs c{};
-        constexpr auto operator<(pTraits::return_type&& rhs) const noexcept requires (Op == None) {
-            return Pattern<Fn, lt,0,I...>{c,rhs};
+        using Traits = callable_traits_t<decltype(Fn)>; 
+        static constexpr bool has_args {Traits::argc > 0};
+        using TempArgs = conditional_t<has_args,tuple<tuple_element_t<I, typename Traits::args_tuple_temp>...>, Wildcard>;
+        static constexpr size_t diff {pack_size_v<typename Traits::args_tuple_temp> - pack_size_v<TempArgs>};
+
+        const Interval_t<Op, typename Traits::return_type> p{};
+        
+        template<typename... T>
+        constexpr bool invoke(T&&... args) const noexcept requires (Op != None) {
+            return p.contains(Fn(args...));
         }
-        constexpr auto operator<=(pTraits::return_type&& rhs) const noexcept requires (Op == None) {
-            return Pattern<Fn, lte,0,I...>{c,rhs};
+        
+        template<typename... T>
+        constexpr bool operator()(T&&... args) const {
+            return invoke(detail::forward<T>(args)...);
         }
-        constexpr auto operator>(pTraits::return_type&& rhs) const noexcept requires (Op == None) {
-            return Pattern<Fn, gt,0,I...>{c,rhs};
+    };
+    template <auto Fn, OperationType Op,size_t... I>
+    struct Pattern<Fn,Op,Pattern_type::Binded_Free_function,I...> {
+        using enum OperationType;
+        using Traits = callable_traits_t<decltype(Fn)>; 
+        static constexpr bool has_args {Traits::argc > 0};
+        using TempArgs = conditional_t<has_args,tuple<tuple_element_t<I, typename Traits::args_tuple_temp>...>, Wildcard>;
+        static constexpr size_t diff {pack_size_v<typename Traits::args_tuple_temp> - pack_size_v<TempArgs>};
+        bind_fn<Fn,I...> c{};
+        const Interval_t<Op, typename Traits::return_type> p{};
+        
+        template<typename... T>
+        constexpr bool invoke(T&&... args) const noexcept requires (Op != None) {
+            return p.contains(c(detail::forward<T>(args)...));
         }
-        constexpr decltype(auto) operator>=(pTraits::return_type&& rhs) const noexcept requires (Op == None) {
-            return Pattern<Fn, gte,0,I...>{c,rhs};
+        
+        template<typename... T>
+        constexpr bool operator()(T&&... args) const {
+            return invoke(detail::forward<T>(args)...);
         }
-        constexpr auto operator==(pTraits::return_type&& rhs) const noexcept requires (Op == None) {
-            return Pattern<Fn, eq,0,I...>{c,rhs};
-        }
-        constexpr auto operator!=(pTraits::return_type&& rhs) const noexcept requires (Op == None) {
-            return Pattern<Fn, neq,0,I...>{c,rhs};
-        }
-        constexpr auto operator==(concepts::is_range_instance auto&& rhs) const noexcept requires (Op == None) {
-            constexpr auto& op = remove_cvref_t<decltype(rhs)>::op;
-            return Pattern<Fn,op,0,I...>{c,rhs};
-        }
-        constexpr auto operator!=(concepts::is_range_instance auto&& rhs) const noexcept requires (Op == None) {
-            constexpr auto& op = remove_cvref_t<decltype(rhs)>::op;
-            return Pattern<Fn, op,0,I...>{c,rhs};
+    };
+    template <auto Fn, OperationType Op,size_t... I>
+    struct Pattern<Fn,Op,Pattern_type::Functor,I...> {
+        using enum OperationType;
+        using Traits = callable_traits_t<decltype(Fn)>;
+        using args_tuple = typename Traits::args_tuple_temp;
+        static constexpr bool has_args {Traits::argc > 0};
+        using TempArgs = conditional_t<has_args,tuple<tuple_element_t<I, args_tuple>...>, Wildcard>;
+        static constexpr size_t diff {pack_size_v<args_tuple> - pack_size_v<TempArgs>};
+        
+        const Interval_t<Op, typename Traits::return_type> p{};
+        template<typename... T>
+        constexpr bool invoke(T&&... args) const noexcept requires (Op != None) {
+            return p.contains(Fn(detail::forward(args)...));
         }
         template<typename... T>
-        consteval auto operator()(T&&... args) const noexcept requires (Op == None) {
-            static_assert((is_same_v<typename T::type,tuple_element_t<T::Idx, typename pTraits::args_tuple_temp>> || ...));
-            typename pTraits::args_tuple_temp temp;
-            ((get<T::Idx>(temp) = static_cast<T::type&&>(args.value)),...);
-            // static_assert(is_same_v<tuple<T...>,typename pTraits::args_tuple_temp>);
-            return Pattern_construct<Fn,Op,T::Idx...>{temp};
+        constexpr bool operator()(T&&... args) const {
+            return invoke(detail::forward(args)...);
         }
     };
-
-    template <typename ClassType, typename MemType, MemType ClassType::*Field, OperationType Op> requires (!callable_traits_t<decltype(Field)>::is_member_function)
-    struct Pattern_construct<Field,Op> {
+    template <auto Fn, OperationType Op,size_t... I>
+    struct Pattern<Fn,Op,Pattern_type::Binded_Functor,I...> {
         using enum OperationType;
-        constexpr auto operator<(MemType&& rhs) const noexcept requires (Op == None) {
-            return Pattern<Field, lt>{rhs};
+        using Traits = callable_traits_t<decltype(Fn)>;
+        using args_tuple = typename Traits::args_tuple_temp;
+        static constexpr bool has_args {Traits::argc > 0};
+        using TempArgs = conditional_t<has_args,tuple<tuple_element_t<I, args_tuple>...>, Wildcard>;
+        static constexpr size_t diff {pack_size_v<args_tuple> - pack_size_v<TempArgs>};
+        bind_fn<Fn,I...> c;
+        const Interval_t<Op, typename Traits::return_type> p{};
+        template<typename... T>
+        constexpr bool invoke(T&&... args) const noexcept requires (Op != None) {
+            return p.contains(c(detail::forward(args)...));
         }
-        constexpr auto operator<=(MemType&& rhs) const noexcept requires (Op == None) {
-            return Pattern<Field, lte>{rhs};
+        template<typename... T>
+        constexpr bool operator()(T&&... args) const {
+            return invoke(detail::forward(args)...);
         }
-        constexpr auto operator>(MemType&& rhs) const noexcept requires (Op == None) {
-            return Pattern<Field, gt>{rhs};
+    };
+    template <auto Fn, OperationType Op,size_t... I>
+    struct Pattern<Fn,Op,Pattern_type::Member_function,I...> {
+        using enum OperationType;
+        using Traits = callable_traits_t<decltype(Fn)>;
+        using args_tuple = typename Traits::args_tuple_temp;
+        static constexpr bool has_args {Traits::argc > 0};
+        using TempArgs = conditional_t<has_args,tuple<tuple_element_t<I, args_tuple>...>, Wildcard>;
+        static constexpr size_t diff {pack_size_v<args_tuple> - pack_size_v<TempArgs>};
+        
+        const Interval_t<Op, typename Traits::return_type> p{};
+        constexpr bool invoke(const Traits::class_type& ins) const noexcept requires (Op != None) {
+            return p.contains((ins.*Fn)());
         }
-        constexpr decltype(auto) operator>=(MemType&& rhs) const noexcept requires (Op == None) {
-            return Pattern<Field, gte>{rhs};
+        constexpr bool operator()(const Traits::class_type& ins) const {
+            return invoke(ins);
         }
-        constexpr auto operator==(MemType&& rhs) const noexcept requires (Op == None) {
-            return Pattern<Field, eq>{rhs};
+    };
+    template <auto Fn, OperationType Op,size_t... I>
+    struct Pattern<Fn,Op,Pattern_type::Binded_Member_function,I...> {
+        using enum OperationType;
+        using Traits = callable_traits_t<decltype(Fn)>;
+        using args_tuple = typename Traits::args_tuple_temp;
+        static constexpr bool has_args {Traits::argc > 0};
+        using TempArgs = conditional_t<has_args,tuple<tuple_element_t<I, args_tuple>...>, Wildcard>;
+        static constexpr size_t diff {pack_size_v<args_tuple> - pack_size_v<TempArgs>};
+        bind_fn<Fn,I...> c;
+        const Interval_t<Op, typename Traits::return_type> p{};
+        constexpr bool invoke(const Traits::class_type& ins) const noexcept requires (Op != None) {
+            return p.contains(c(ins));
         }
-        constexpr auto operator!=(MemType&& rhs) const noexcept requires (Op == None) {
-            return Pattern<Field, neq>{rhs};
+        constexpr bool operator()(const Traits::class_type& ins) const {
+            return invoke(ins);
         }
-        constexpr auto operator==(concepts::is_range_instance auto&& rhs) const noexcept requires (Op == None) {
+    };
+    template <auto Fn, OperationType Op,size_t... I>
+    struct Pattern<Fn,Op,Pattern_type::Instanced_Member_function,I...> {
+        using enum OperationType;
+        using Traits = callable_traits_t<decltype(Fn)>;
+        using args_tuple = typename Traits::args_tuple_temp;
+        static constexpr bool has_args {Traits::argc > 0};
+        using TempArgs = conditional_t<has_args,tuple<tuple_element_t<I, args_tuple>...>, Wildcard>;
+        static constexpr size_t diff {pack_size_v<args_tuple> - pack_size_v<TempArgs>};
+        const Traits::class_type& ins;
+        const Interval_t<Op, typename Traits::return_type> p{};
+        template<typename... T>
+        constexpr bool invoke(T&&... args) const noexcept requires (Op != None) {
+            return p.contains((ins.*Fn)(detail::forward<T>(args)...));
+        }
+        template<typename... T>
+        constexpr bool operator()(T&&... args) const {
+            return invoke(detail::forward<T>(args)...);
+        }
+    };
+    template <auto Fn, OperationType Op,size_t... I>
+    struct Pattern<Fn,Op,Pattern_type::Binded_Instanced_Member_function,I...> {
+        using enum OperationType;
+        using Traits = callable_traits_t<decltype(Fn)>;
+        using args_tuple = typename Traits::args_tuple_temp;
+        static constexpr bool has_args {Traits::argc > 0};
+        using TempArgs = conditional_t<has_args,tuple<tuple_element_t<I, args_tuple>...>, Wildcard>;
+        static constexpr size_t diff {pack_size_v<args_tuple> - pack_size_v<TempArgs>};
+        const Traits::class_type& ins;
+        bind_fn<Fn,I...> c;
+        const Interval_t<Op, typename Traits::return_type> p{};
+        template<typename... T>
+        constexpr bool invoke(T&&... args) const noexcept requires (Op != None) {
+            return p.contains(c(ins,detail::forward<T>(args)...));
+        }
+        template<typename... T>
+        constexpr bool operator()(T&&... args) const {
+            return invoke(detail::forward<T>(args)...);
+        }
+    };
+    
+    template <typename ClassType, typename MemType, MemType ClassType::*Field, OperationType Op> requires (!is_member_function_pointer_v<decltype(Field)>) 
+    struct Pattern<Field,Op,Pattern_type::Class_field> {
+        using enum OperationType;
+        const Interval_t<Op, MemType> p{};
+        
+        constexpr bool invoke(const ClassType& ins) const noexcept requires (Op != None) {
+            return p.contains(ins.*Field);
+        }
+        
+        constexpr bool operator()(const ClassType& ins) const {
+            return invoke(ins);
+        }
+    };
+    template <typename ClassType, typename MemType, MemType ClassType::*Field, OperationType Op> requires (!is_member_function_pointer_v<decltype(Field)>) 
+    struct Pattern<Field,Op,Pattern_type::Instanced_Class_field> {
+        using enum OperationType;
+        const ClassType& ins{};
+        const Interval_t<Op, MemType> p{};
+        
+        constexpr bool invoke() const noexcept requires (Op != None) {
+            return p.contains(ins.*Field);
+        }
+        
+        constexpr bool operator()() const {
+            return invoke();
+        }
+    };
+    
+    template <typename Ret,typename... Args,Ret (Fn)(Args...),size_t... I>
+    struct Pattern_construct<Fn,OperationType::None,Pattern_type::None,I...> {
+        using enum OperationType;
+        using pTraits = callable_traits_t<decltype(Fn)>;
+        using TempTuple = typename pTraits::args_tuple_temp;
+        template<OperationType Op>
+        using return_t = Pattern<Fn,Op,Pattern_type::Free_function,I...>;
+        constexpr return_t<lt> operator<(pTraits::return_type&& rhs) const noexcept {
+            return return_t<lt>{rhs};
+        }
+        constexpr return_t<lte> operator<=(pTraits::return_type&& rhs) const noexcept {
+            return return_t<lte>{rhs};
+        }
+        constexpr return_t<gt> operator>(pTraits::return_type&& rhs) const noexcept {
+            return return_t<gt>{rhs};
+        }
+        constexpr return_t<gte> operator>=(pTraits::return_type&& rhs) const noexcept {
+            return return_t<gte>{rhs};
+        }
+        constexpr return_t<eq> operator==(pTraits::return_type&& rhs) const noexcept {
+            return return_t<eq>{rhs};
+        }
+        constexpr return_t<neq> operator!=(pTraits::return_type&& rhs) const noexcept {
+            return return_t<neq>{rhs};
+        }
+        constexpr decltype(auto) operator==(concepts::is_range_instance auto&& rhs) const noexcept {
             constexpr auto& op = remove_cvref_t<decltype(rhs)>::op;
-            return Pattern<Field,op>{rhs};
+            return return_t<op>{rhs};
         }
-        constexpr auto operator!=(concepts::is_range_instance auto&& rhs) const noexcept requires (Op == None) {
+        constexpr auto operator!=(concepts::is_range_instance auto&& rhs) const noexcept {
             constexpr auto& op = remove_cvref_t<decltype(rhs)>::op;
-            return Pattern<Field, op>{rhs};
+            return return_t<op>{rhs};
+        }
+        consteval auto operator()(tuple_element_t<I,TempTuple>&&... args) const noexcept {
+            return Pattern_construct<Fn,None,Pattern_type::Binded_Free_function,I...>{(detail::forward<tuple_element_t<I,TempTuple>>(args))...};
+        }
+        template<typename... Ty> requires ((Binder<Ty> && ...))
+        consteval auto operator()(Ty&&... args) const noexcept {
+            static_assert((is_convertible_v<typename Ty::type, tuple_element_t<Ty::Idx,TempTuple>> && ...));
+            return Pattern_construct<Fn,None,Pattern_type::Binded_Free_function,Ty::Idx...>{(detail::forward<typename Ty::type>(args.value))...};
+        }
+    };
+    template <auto Fn,size_t... I> requires (callable_traits_t<decltype(Fn)>::is_member_function)
+    struct Pattern_construct<Fn,OperationType::None,Pattern_type::None,I...> {
+        using enum OperationType;
+        using pTraits = callable_traits_t<decltype(Fn)>;
+        using TempTuple = typename pTraits::args_tuple_temp;
+        static constexpr bool is_functor = is_class_v<decltype(Fn)>;
+        template<OperationType Op>
+        using return_t = Pattern<Fn,Op,is_functor ? Pattern_type::Functor : Pattern_type::Member_function,I...>;
+        constexpr return_t<lt> operator<(pTraits::return_type&& rhs) const noexcept {
+            return return_t<lt>{rhs};
+        }
+        constexpr return_t<lte> operator<=(pTraits::return_type&& rhs) const noexcept {
+            return return_t<lte>{rhs};
+        }
+        constexpr return_t<gt> operator>(pTraits::return_type&& rhs) const noexcept {
+            return return_t<gt>{rhs};
+        }
+        constexpr return_t<gte> operator>=(pTraits::return_type&& rhs) const noexcept {
+            return return_t<gte>{rhs};
+        }
+        constexpr return_t<eq> operator==(pTraits::return_type&& rhs) const noexcept {
+            return return_t<eq>{rhs};
+        }
+        constexpr return_t<neq> operator!=(pTraits::return_type&& rhs) const noexcept {
+            return return_t<neq>{rhs};
+        }
+        constexpr decltype(auto) operator==(concepts::is_range_instance auto&& rhs) const noexcept {
+            constexpr auto& op = remove_cvref_t<decltype(rhs)>::op;
+            return return_t<op>{rhs};
+        }
+        constexpr auto operator!=(concepts::is_range_instance auto&& rhs) const noexcept {
+            constexpr auto& op = remove_cvref_t<decltype(rhs)>::op;
+            return return_t<op>{rhs};
+        }
+
+        consteval auto operator()(tuple_element_t<I,TempTuple>&&... args) const noexcept {
+            return Pattern_construct<Fn,None,is_functor ? Pattern_type::Binded_Functor : Pattern_type::Binded_Member_function,I...>{(detail::forward<tuple_element_t<I,TempTuple>>(args))...};
+        }
+        template<typename... Ty> requires ( (Binder<Ty> && ...))
+        consteval auto operator()(Ty&&... args) const noexcept {
+            static_assert((is_convertible_v<typename Ty::type, tuple_element_t<Ty::Idx,TempTuple>> && ...));
+            return Pattern_construct<Fn,None,is_functor ? Pattern_type::Binded_Functor : Pattern_type::Binded_Member_function,Ty::Idx...>{(detail::forward<typename Ty::type>(args.value))...};
+        }
+        constexpr auto operator()(const pTraits::class_type& ins) const noexcept requires (!is_functor) {
+            return Pattern_construct<Fn,None,Pattern_type::Instanced_Member_function>{ins};
+        }
+        consteval auto operator()(const pTraits::class_type& ins,tuple_element_t<I,TempTuple>&&... args) const noexcept requires (sizeof...(I) > 0 && !is_functor) {
+            return Pattern_construct<Fn,None,Pattern_type::Binded_Instanced_Member_function,I...>{ins,{(detail::forward<tuple_element_t<I,TempTuple>>(args))...}};
+        }
+        template<typename... Ty> requires ((Binder<Ty> && ...) && !is_functor)
+        constexpr auto operator()(const pTraits::class_type& ins,Ty&&... args) const noexcept {
+            static_assert((is_convertible_v<typename Ty::type, tuple_element_t<Ty::Idx,TempTuple>> && ...));
+            return Pattern_construct<Fn,None,Pattern_type::Binded_Instanced_Member_function,Ty::Idx...>{ins,(detail::forward<typename Ty::type>(args.value))...};
+        }
+        // template<class ClassT> requires ( is_class_v<ClassT> && !Binder<ClassT>)
+
+    };
+    
+    template <typename ClassType, typename MemType, MemType ClassType::*Field> requires (!callable_traits_t<decltype(Field)>::is_member_function)
+    struct Pattern_construct<Field,OperationType::None,Pattern_type::None> {
+
+        using enum OperationType;
+        template<OperationType Op>
+        using return_t = Pattern<Field, Op,Pattern_type::Class_field>;
+        constexpr return_t<lt> operator<(MemType&& rhs) const noexcept {
+            return return_t<lt>{rhs};
+        }
+        constexpr return_t<lte> operator<=(MemType&& rhs) const noexcept {
+            return return_t<lte>{rhs};
+        }
+        constexpr return_t<gt> operator>(MemType&& rhs) const noexcept {
+            return return_t<gt>{rhs};
+        }
+        constexpr return_t<gte> operator>=(MemType&& rhs) const noexcept {
+            return return_t<gte>{rhs};
+        }
+        constexpr return_t<eq> operator==(MemType&& rhs) const noexcept {
+            return return_t<eq>{rhs};
+        }
+        constexpr return_t<neq> operator!=(MemType&& rhs) const noexcept {
+            return return_t<neq>{rhs};
+        }
+        constexpr decltype(auto) operator==(concepts::is_range_instance auto&& rhs) const noexcept {
+            constexpr auto& op = remove_cvref_t<decltype(rhs)>::op;
+            return return_t<op>{rhs};
+        }
+        constexpr auto operator!=(concepts::is_range_instance auto&& rhs) const noexcept {
+            constexpr auto& op = remove_cvref_t<decltype(rhs)>::op;
+            return return_t<op>{rhs};
+        }
+        
+        consteval auto operator()(const ClassType& ins) const noexcept {
+            return Pattern_construct<Field,None,Pattern_type::Instanced_Class_field>{ins};
+        }
+    };
+    template <typename ClassType, typename MemType, MemType ClassType::*Field>
+    struct Pattern_construct<Field,OperationType::None,Pattern_type::Instanced_Class_field> {
+        using enum OperationType;
+        const ClassType& ins;
+        template<OperationType Op>
+        using return_t = Pattern<Field, Op,Pattern_type::Instanced_Class_field>;
+        constexpr return_t<lt> operator<(MemType&& rhs) const noexcept {
+            return return_t<lt>{ins,rhs};
+        }
+        constexpr return_t<lte> operator<=(MemType&& rhs) const noexcept {
+            return return_t<lte>{ins,rhs};
+        }
+        constexpr return_t<gt> operator>(MemType&& rhs) const noexcept {
+            return return_t<gt>{ins,rhs};
+        }
+        constexpr return_t<gte> operator>=(MemType&& rhs) const noexcept {
+            return return_t<gte>{ins,rhs};
+        }
+        constexpr return_t<eq> operator==(MemType&& rhs) const noexcept {
+            return return_t<eq>{ins,rhs};
+        }
+        constexpr return_t<neq> operator!=(MemType&& rhs) const noexcept {
+            return return_t<neq>{ins,rhs};
+        }
+        constexpr auto operator==(concepts::is_range_instance auto&& rhs) const noexcept {
+            constexpr auto& op = remove_cvref_t<decltype(rhs)>::op;
+            return return_t<op>{ins,rhs};
+        }
+        constexpr auto operator!=(concepts::is_range_instance auto&& rhs) const noexcept {
+            constexpr auto& op = remove_cvref_t<decltype(rhs)>::op;
+            return return_t<op>{ins,rhs};
         }
     };
 
+    template <auto Fn,size_t... I> 
+    struct Pattern_construct<Fn,OperationType::None,Pattern_type::Binded_Free_function,I...> {
+        using enum OperationType;
+        using pTraits = callable_traits_t<decltype(Fn)>;
+
+        bind_fn<Fn,I...> c{};
+        template<OperationType Op>
+        using return_t = Pattern<Fn,Op,Pattern_type::Binded_Free_function,I...>;
+        constexpr return_t<lt> operator<(pTraits::return_type&& rhs) const noexcept {
+            return return_t<lt>{c,rhs};
+        }
+        constexpr return_t<lte> operator<=(pTraits::return_type&& rhs) const noexcept {
+            return return_t<lte>{c,rhs};
+        }
+        constexpr return_t<gt> operator>(pTraits::return_type&& rhs) const noexcept {
+            return return_t<gt>{c,rhs};
+        }
+        constexpr return_t<gte> operator>=(pTraits::return_type&& rhs) const noexcept {
+            return return_t<gte>{c,rhs};
+        }
+        constexpr return_t<eq> operator==(pTraits::return_type&& rhs) const noexcept {
+            return return_t<eq>{c,rhs};
+        }
+        constexpr return_t<neq> operator!=(pTraits::return_type&& rhs) const noexcept {
+            return return_t<neq>{c,rhs};
+        }
+        constexpr decltype(auto) operator==(concepts::is_range_instance auto&& rhs) const noexcept {
+            constexpr auto& op = remove_cvref_t<decltype(rhs)>::op;
+            return return_t<op>{c,rhs};
+        }
+        constexpr auto operator!=(concepts::is_range_instance auto&& rhs) const noexcept {
+            constexpr auto& op = remove_cvref_t<decltype(rhs)>::op;
+            return return_t<op>{c,rhs};
+        }
+    };
+    template <auto Fn,size_t... I> 
+    struct Pattern_construct<Fn,OperationType::None,Pattern_type::Binded_Functor,I...> {
+        using enum OperationType;
+        using pTraits = callable_traits_t<decltype(Fn)>;
+
+        bind_fn<Fn,I...> c{};
+        template<OperationType Op>
+        using return_t = Pattern<Fn,Op,Pattern_type::Binded_Free_function,I...>;
+        constexpr return_t<lt> operator<(pTraits::return_type&& rhs) const noexcept {
+            return return_t<lt>{c,rhs};
+        }
+        constexpr return_t<lte> operator<=(pTraits::return_type&& rhs) const noexcept {
+            return return_t<lte>{c,rhs};
+        }
+        constexpr return_t<gt> operator>(pTraits::return_type&& rhs) const noexcept {
+            return return_t<gt>{c,rhs};
+        }
+        constexpr return_t<gte> operator>=(pTraits::return_type&& rhs) const noexcept {
+            return return_t<gte>{c,rhs};
+        }
+        constexpr return_t<eq> operator==(pTraits::return_type&& rhs) const noexcept {
+            return return_t<eq>{c,rhs};
+        }
+        constexpr return_t<neq> operator!=(pTraits::return_type&& rhs) const noexcept {
+            return return_t<neq>{c,rhs};
+        }
+        constexpr decltype(auto) operator==(concepts::is_range_instance auto&& rhs) const noexcept {
+            constexpr auto& op = remove_cvref_t<decltype(rhs)>::op;
+            return return_t<op>{c,rhs};
+        }
+        constexpr auto operator!=(concepts::is_range_instance auto&& rhs) const noexcept {
+            constexpr auto& op = remove_cvref_t<decltype(rhs)>::op;
+            return return_t<op>{c,rhs};
+        }
+    };
+
+    template <auto Fn,size_t... I>
+    struct Pattern_construct<Fn,OperationType::None,Pattern_type::Binded_Member_function,I...> {
+        using enum OperationType;
+        using pTraits = callable_traits_t<decltype(Fn)>;
+
+        bind_fn<Fn,I...> c{};
+        template<OperationType Op>
+        using return_t = Pattern<Fn,Op,Pattern_type::Binded_Member_function,I...>;
+        constexpr return_t<lt> operator<(pTraits::return_type&& rhs) const noexcept {
+            return return_t<lt>{c,rhs};
+        }
+        constexpr return_t<lte> operator<=(pTraits::return_type&& rhs) const noexcept {
+            return return_t<lte>{c,rhs};
+        }
+        constexpr return_t<gt> operator>(pTraits::return_type&& rhs) const noexcept {
+            return return_t<gt>{c,rhs};
+        }
+        constexpr return_t<gte> operator>=(pTraits::return_type&& rhs) const noexcept {
+            return return_t<gte>{c,rhs};
+        }
+        constexpr return_t<eq> operator==(pTraits::return_type&& rhs) const noexcept {
+            return return_t<eq>{c,rhs};
+        }
+        constexpr return_t<neq> operator!=(pTraits::return_type&& rhs) const noexcept {
+            return return_t<neq>{c,rhs};
+        }
+        constexpr decltype(auto) operator==(concepts::is_range_instance auto&& rhs) const noexcept {
+            constexpr auto& op = remove_cvref_t<decltype(rhs)>::op;
+            return return_t<op>{c,rhs};
+        }
+        constexpr auto operator!=(concepts::is_range_instance auto&& rhs) const noexcept {
+            constexpr auto& op = remove_cvref_t<decltype(rhs)>::op;
+            return return_t<op>{c,rhs};
+        }
+    };
+    template <auto Fn> 
+    struct Pattern_construct<Fn,OperationType::None,Pattern_type::Instanced_Member_function> {
+        using enum OperationType;
+        using pTraits = callable_traits_t<decltype(Fn)>;
+        const pTraits::class_type& ins;
+
+        template<OperationType Op>
+        using return_t = Pattern<Fn,Op,Pattern_type::Instanced_Member_function>;
+        constexpr return_t<lt> operator<(pTraits::return_type&& rhs) const noexcept {
+            return return_t<lt>{ins,rhs};
+        }
+        constexpr return_t<lte> operator<=(pTraits::return_type&& rhs) const noexcept {
+            return return_t<lte>{ins,rhs};
+        }
+        constexpr return_t<gt> operator>(pTraits::return_type&& rhs) const noexcept {
+            return return_t<gt>{ins,rhs};
+        }
+        constexpr return_t<gte> operator>=(pTraits::return_type&& rhs) const noexcept {
+            return return_t<gte>{ins,rhs};
+        }
+        constexpr return_t<eq> operator==(pTraits::return_type&& rhs) const noexcept {
+            return return_t<eq>{ins,rhs};
+        }
+        constexpr return_t<neq> operator!=(pTraits::return_type&& rhs) const noexcept {
+            return return_t<neq>{ins,rhs};
+        }
+        constexpr decltype(auto) operator==(concepts::is_range_instance auto&& rhs) const noexcept {
+            constexpr auto& op = remove_cvref_t<decltype(rhs)>::op;
+            return return_t<op>{ins,rhs};
+        }
+        constexpr auto operator!=(concepts::is_range_instance auto&& rhs) const noexcept {
+            constexpr auto& op = remove_cvref_t<decltype(rhs)>::op;
+            return return_t<op>{ins,rhs};
+        }
+    };
+    template <auto Fn,size_t... I> 
+    struct Pattern_construct<Fn,OperationType::None,Pattern_type::Binded_Instanced_Member_function,I...> {
+        using enum OperationType;
+        using pTraits = callable_traits_t<decltype(Fn)>;
+        using TempTuple = typename pTraits::args_tuple_temp;
+        using TempArgs = conditional_t<(pTraits::argc > 0),tuple<tuple_element_t<I, TempTuple>...>, Wildcard>; 
+        static constexpr Pattern_type is_mem_fn {Pattern_type::Binded_Instanced_Member_function};
+        const pTraits::class_type& ins;
+        bind_fn<Fn,I...> c{};
+        template<OperationType Op>
+        using return_t = Pattern<Fn,Op,Pattern_type::Binded_Instanced_Member_function,I...>;
+        constexpr return_t<lt> operator<(pTraits::return_type&& rhs) const noexcept {
+            return return_t<lt>{ins,c,rhs};
+        }
+        constexpr return_t<lte> operator<=(pTraits::return_type&& rhs) const noexcept {
+            return return_t<lte>{ins,c,rhs};
+        }
+        constexpr return_t<gt> operator>(pTraits::return_type&& rhs) const noexcept {
+            return return_t<gt>{ins,c,rhs};
+        }
+        constexpr return_t<gte> operator>=(pTraits::return_type&& rhs) const noexcept {
+            return return_t<gte>{ins,c,rhs};
+        }
+        constexpr return_t<eq> operator==(pTraits::return_type&& rhs) const noexcept {
+            return return_t<eq>{ins,c,rhs};
+        }
+        constexpr return_t<neq> operator!=(pTraits::return_type&& rhs) const noexcept {
+            return return_t<neq>{ins,c,rhs};
+        }
+        constexpr decltype(auto) operator==(concepts::is_range_instance auto&& rhs) const noexcept {
+            constexpr auto& op = remove_cvref_t<decltype(rhs)>::op;
+            return return_t<op>{ins,c,rhs};
+        }
+        constexpr auto operator!=(concepts::is_range_instance auto&& rhs) const noexcept {
+            constexpr auto& op = remove_cvref_t<decltype(rhs)>::op;
+            return return_t<op>{ins,c,rhs};
+        }
+    };
+    
+    
     
     template <typename TargetType, typename KeyType>
     [[nodiscard]] constexpr bool evaluate_match(const TargetType& target, KeyType& key) noexcept {
         using TargetDecay = decay_t<TargetType>;
         using KeyDecay    = decay_t<KeyType>;
 
-        // 1. Wildcard / Catch-all
         if constexpr (is_same_v<KeyDecay,Wildcard>) {
             return true;
         } else 
-        if constexpr (is_type_pred<KeyDecay>::value) {
+        if constexpr (is_type_pred<KeyDecay>) {
             return is_same_v<typename KeyDecay::type, typename TargetDecay::type>;
         } else 
-        if constexpr (concepts::ContainsRange<KeyType, TargetType>) {
+        if constexpr (concepts::ContainsPred<KeyType, TargetType>) {
             return key.contains(target);
+        } else 
+        if constexpr (requires { {key(target)} -> convertible_to<bool>; } ) {
+            return key(target);
         } else 
         if constexpr (requires { { target == key } -> convertible_to<bool>; }) {
             return target == key;
@@ -905,7 +1588,7 @@ namespace detail {
             using Action_t = decay_t<NewAction>;
             return ImplCase<KeyType, Action_t>(
                 detail::move(key),
-                detail::forward<const Action_t>(new_action)
+                detail::forward<Action_t>(new_action)
             );
         }
         template<typename T>
@@ -942,7 +1625,7 @@ namespace detail {
             using Action_t = decay_t<NewAction> ;
             return ImplLabelCase<LabelID,KeyType, Action_t>(
                 detail::move(key), 
-                detail::forward<const Action_t>(new_action)
+                detail::forward<NewAction>(new_action)
             );
         }
     };
@@ -953,54 +1636,29 @@ namespace detail {
     
 
     template <typename T>
-    struct UnwrapReturnType { using type = remove_cvref_t<T>;};
-
+    struct get_return_type { using type = remove_cvref_t<T>;};
+    
     template <>
-    struct UnwrapReturnType<fallthrough_t> {
+    struct get_return_type<fallthrough_t> {
         using type = Wildcard;
     };
     template <>
-    struct UnwrapReturnType<goto_hash_t> {
+    struct get_return_type<goto_hash_t> {
         using type = goto_hash_t;
     };
     template <>
-    struct UnwrapReturnType<void> {
+    struct get_return_type<void> {
         using type = void;
     };
-
+    
     template <auto LabelID>
-    struct UnwrapReturnType<goto_case_t<LabelID>> {
+    struct get_return_type<goto_case_t<LabelID>> {
         using type = goto_case_t<LabelID>;//decltype(LabelID);
     };
-
     template <typename T>
-    struct get_action_type {
-        using type = T;
-    };
+    using get_return_type_t = get_return_type<T>::type; 
 
-    template <typename K,typename V>
-    struct get_action_type<ImplCase<K,V>> {
-        using type = decltype(ImplCase<K,V>::action);
-    };
-    template <detail::StaticLabel Label,typename K,typename V>
-    struct get_action_type<ImplLabelCase<Label,K,V>> {
-        using type = decltype(ImplCase<K,V>::action);
-    };
 
-    template <bool Configured, typename CaseType, typename TargetType>
-    struct ReturnTypeHelper {
-        using type = DefaultState;
-    };
-
-    template <typename CaseType, typename TargetType>
-    struct ReturnTypeHelper<true, CaseType, TargetType> {
-        using ActionType = get_action_type<CaseType>::type;
-        using type =  
-        decltype(execute_action(
-            detail::declval<ActionType>(), 
-            detail::declval<TargetType>()
-        ));
-    };
     template<typename TargetType,typename ReturnType>
     struct State {
         size_t next_idx;
@@ -1010,7 +1668,7 @@ namespace detail {
         ReturnType result;
     };
     template <typename T>
-    constexpr decltype(auto) get_action(auto& v) noexcept {
+    constexpr decltype(auto) get_action(auto&& v) noexcept {
         if constexpr (requires { v.action; }) {
             return (v.action);
         } else {
@@ -1023,15 +1681,17 @@ namespace detail {
         constexpr auto TotalCases = pack_size_v<StoreCases>;
         auto& [next_idx, current_target,jump_signal,matched,result] = current_state;
         
-        using RawActionResult = typename ReturnTypeHelper<true,decltype(action),TargetType>::type;
-
+        using RawActionResult = decltype(execute_action(
+            detail::declval<ActionType>(), 
+            detail::declval<TargetType>()
+        ));
         if constexpr (is_same_v<RawActionResult, void> || is_same_v<RawActionResult, Wildcard>) {
             execute_action(action, current_target);
             matched=true;
             return;
         } else {
             decltype(auto) action_result = execute_action(action, current_target);
-            using CaseActionDecay = UnwrapReturnType<decltype(action_result)>::type;
+            using CaseActionDecay = get_return_type_t<decltype(action_result)>;
 
             // Signal 1: Static Goto
             if constexpr (concepts::IsStaticGotoSignal<CaseActionDecay>) {
@@ -1109,91 +1769,51 @@ namespace detail {
         }
         #undef DCASE
     }
-    template<typename T>
-    struct stored_t {
-        using type = const T&;
-    };
-    template<typename T> requires (is_scalar_v<T>)
-    struct stored_t<T> {
-        using type = T;
-    };
-    template<>
-    struct stored_t<DefaultState> {
-        using type = DefaultState;
-    };
 
-    template <typename TargetType = DefaultState, typename... Cases>
+    template <typename TargetType, typename... Cases>
     struct match_t {
         static constexpr size_t TotalCases    = sizeof...(Cases);
-        
-        static constexpr bool defaultTarget  = is_same_v<TargetType, DefaultState>;
         static constexpr bool defaultCases   = TotalCases == 0;
-        static constexpr bool is_configured  = !defaultTarget && !defaultCases;
+        static constexpr bool is_configured  = !defaultCases;
 
         static constexpr size_t TotalCasesIndex = is_configured ? TotalCases - 1 : 0;
         static constexpr size_t LastCaseIndex = TotalCasesIndex;
         
-        using StoreTarget = stored_t<TargetType>;
-        using StoreCases = conditional_t<is_configured, tuple<remove_cvref_t<Cases>...>, tuple<DefaultState>>;
-        using StoreKey = conditional_t<is_configured, tuple<typename Cases::Key_t...>, tuple<DefaultState>>;
-        using StoreAction = conditional_t<is_configured, tuple<typename Cases::Action_t...>, tuple<DefaultState>>;
+        using StoreTarget = TargetType;
+        using StoreCases = tuple<remove_cvref_t<Cases>...>;
+        using StoreKey = tuple<typename Cases::Key_t...>;
+        using StoreAction = tuple<typename Cases::Action_t...>;
         
         using CasesIndex = make_index_sequence<TotalCases>;
         using LastCaseType  = tuple_element_t<LastCaseIndex, StoreAction>;
 
-        using RawReturnType = typename ReturnTypeHelper<is_configured, LastCaseType, StoreTarget>::type;
-        using ReturnType = typename UnwrapReturnType<RawReturnType>::type;
+        using RawReturnType = decltype(execute_action(
+            detail::declval<LastCaseType>(), 
+            detail::declval<TargetType>()
+        ));
+        using ReturnType = get_return_type_t<RawReturnType>;
         using CleanReturnType = conditional_t<is_same_v<ReturnType, void>, Wildcard, ReturnType>;
-        using State_t = State<TargetType,CleanReturnType>;
+        
+        using State_t = State<conditional_t<is_scalar_v<StoreTarget>,StoreTarget,StoreTarget&>,CleanReturnType>;
         
         
-        StoreTarget::type target;
+        StoreTarget target;
         const StoreKey keys;
         const StoreAction actions;
         
-        constexpr match_t() noexcept {}
-        template<typename T>
-        constexpr match_t(T&& t) noexcept : target(t) 
-        {}
         constexpr match_t(match_t&& other) noexcept 
         : target(other.target),
         keys(other.keys),
         actions(other.actions)
         {}
         template<typename ST>
-        constexpr match_t(ST&& t,Cases&&... cases) noexcept requires (is_configured) : 
-        target(detail::forward<ST>(t)),  
+        constexpr match_t(ST&& t,Cases&&... cases) noexcept : 
+        target(static_cast<fwd_like_t<decltype(t), StoreTarget>>(t)),  
         keys(detail::move(cases.key)...),
         actions(detail::move(cases.action)...)
         {}
 
-        template <typename cT>
-        using case_t = decay_t<cT>;
-        template <typename T> requires (defaultTarget)
-        constexpr auto operator()(T&& target) const noexcept {
-            return match_t<remove_cvref_t<T>>(
-                detail::forward<T>(target)
-            );
-        }
-        template <typename... ContextArgs> requires (!defaultTarget && defaultCases)
-        constexpr auto operator()(ContextArgs&&... args) const noexcept {
-            static_assert(sizeof...(ContextArgs) > 0, "operator() requires at least one argument (the default action)."); 
-            return match_t<TargetType, case_t<ContextArgs>...>(
-                detail::move(target),
-                detail::forward<ContextArgs>(args)...
-            ).run();
-        }
-        template <typename... ContextArgs> requires (!defaultTarget && defaultCases)
-        constexpr auto when(ContextArgs&&... args) const noexcept {
-            static_assert(sizeof...(ContextArgs) > 0, "operator() requires at least one argument (the default action).");
-            return match_t<TargetType, case_t<ContextArgs>...>(
-                detail::move(target),
-                detail::forward<ContextArgs>(args)...
-            ).to_fn();
-        }
-        
-
-        constexpr ReturnType run() noexcept requires (is_configured && TotalCases > 1) {
+        constexpr ReturnType run() noexcept requires (TotalCases > 1) {
             const auto& DefaultCase = get<LastCaseIndex>(actions);
             State_t state{.next_idx= 0 ,.current_target= target ,.jump_signal= false ,.matched= false,.result={}};
             while (state.next_idx < TotalCasesIndex) {
@@ -1204,49 +1824,65 @@ namespace detail {
             if constexpr (is_same_v<CleanReturnType, void> || is_same_v<CleanReturnType, Wildcard>) {
                 return state.matched ? 
                 void(0) : 
-                execute_action(get_action<get_action_type<decltype(DefaultCase)>>(DefaultCase), target);
+                execute_action(get_action<decltype(DefaultCase)>(DefaultCase), target);
             } else {
                 return state.matched ? 
                 state.result : 
-                execute_action(get_action<get_action_type<decltype(DefaultCase)>>(DefaultCase), target);
+                execute_action(get_action<decltype(DefaultCase)>(DefaultCase), target);
             }
         }
         
-        constexpr ReturnType run() noexcept requires (is_configured && TotalCases == 1) {
-                auto& DefaultCase = get<LastCaseIndex>(actions);
-                return is_same_v<CleanReturnType, void> || is_same_v<CleanReturnType, Wildcard> ? 
-                ReturnType(0) : 
-                execute_action(try_cast<get_action_type<decltype(DefaultCase)>>(DefaultCase), target);
-            }
+        
+        constexpr ReturnType run() const noexcept requires (TotalCases == 1) {
+            auto& DefaultCase = get<LastCaseIndex>(actions);
+            return is_same_v<CleanReturnType, void> || is_same_v<CleanReturnType, Wildcard> ? 
+            ReturnType(0) : 
+            execute_action(try_cast<decltype(DefaultCase)>(DefaultCase), target);
+        }
             
-        constexpr auto to_fn() {
-            return [self = move(*this)](const StoreTarget& elem) mutable {
-                auto& DefaultCase = get<LastCaseIndex>(self.cases);
-                State state{.next_idx= 0 ,.current_target=elem ,.jump_signal= false ,.matched= false,.result={}};
-                while (state.next_idx < TotalCasesIndex) {
-                    self.template DispatchCase<0,TotalCasesIndex>(state);
-                    if (state.matched) break;
-                }
-                return state.matched ? 
-                state.result : 
-                execute_action(self.template try_cast<get_action_type<decltype(DefaultCase)>>(DefaultCase), self.target);
-            };
+        template<typename T>
+        constexpr operator T() && requires(TotalCases >= 1)  {
+            return this->run();
+        }
+        constexpr auto operator()() noexcept requires(TotalCases >= 1) {
+            return this->run();
         }
     };
-    template <typename TargetType>
-    match_t(TargetType) -> match_t<TargetType>;
+    template<typename T> 
+    match_t(T) -> match_t<T>;
+    template<typename T,typename... C> 
+    match_t(T,C...) -> match_t<T,C...>;
+    
+
+    template <typename TargetType = DefaultState>
+    struct match_construct {
+        using StoreTarget = conditional_t<is_scalar_v<remove_reference_t<TargetType>>,const remove_reference_t<TargetType>, const remove_reference_t<TargetType>&>;
+        StoreTarget target;
+
+        template<typename... Cases>
+        constexpr auto operator()(Cases&&... t) const noexcept {
+            return match_t<StoreTarget,Cases...>{detail::move(target),detail::forward<Cases>(t)...};
+        }
+    };
+    template <>
+    struct match_construct<DefaultState> {
+        template<typename T>
+        constexpr match_construct<T> operator()(T&& t) const noexcept {
+            return match_construct<T>{detail::forward<T>(t)};
+        }
+    };
 }
 
 inline constexpr auto __ = detail::Wildcard{};
-inline constexpr auto match = detail::match_t{};
+inline constexpr auto match = detail::match_construct{};
 inline constexpr auto Var = detail::Interval_t{};
 template <typename T>
 inline constexpr auto is_t = detail::TypePred<T>{};
 template <size_t I>
 inline constexpr auto bind_t = detail::bind_to<I>{};
 
-template<auto F>
-inline constexpr auto pred = detail::Pattern_construct<F,detail::OperationType::None>{};
+template<auto F,size_t... I>
+inline constexpr auto pred = detail::Pattern_construct<F,detail::OperationType::None,detail::Pattern_type::None,I...>{};
 
 template <detail::StaticLabel LabelID> 
 inline constexpr detail::goto_hash_t Goto = detail::goto_hash_t{LabelID};
@@ -1282,53 +1918,45 @@ void showcase_numeric_and_ranges(int score) {
 
     std::printf("Score [%d] -> %.*s\n", score, static_cast<int>(result.size()), result.data());
 }
-
-// --- B. StaticLabel / FNV-1a Hash matching ---
-void showcase_hash_labels(std::string_view command) {
-    std::printf("\n=== 2. StaticLabel Hash matching ===\n");
-    int test = 1;
+detail::tuple<std::string_view,std::string_view,std::size_t> hash_labels(std::string_view command) {
+    int restart = 1;
     std::size_t cmd_hash = detail::fnv1a_hash(command.data(), command.size());
 
-    std::string_view response = match(command) (
+    return {command, match(command) (
         Case<"start">("start") >> "System Starting...",
-        Case<"stop"> ("stop")  >>  [&](const std::string_view& cmd) {std::printf("%.*s\n", static_cast<int>(cmd.size()), cmd.data()); return test == 1 ? Goto<"start"> : Goto<"err">;},
-        Case("pause")          >> "System Paused.",
-        Case("pause2")         >> "System Paused.",
-        Case("pause3")         >> "System Paused.",
-        Case("pause4")         >> "System Paused.",
-        Case("pause5")         >> "System Paused.",
-        Case("pause6")         >> "System Paused.",
-        Case("pause7")         >> "System Paused 7.",
-        Case<"err">(__)        >> "err"
+        Case<"stop"> ("stop")  >>  [&](const std::string_view& cmd) {
+            std::printf("%.*s\n", static_cast<int>(cmd.size()), cmd.data()); 
+            return restart == 0 ? Goto<"err"> : Goto<"restart">;
+        },
+        Case("pause")               >> "System Paused.",
+        Case<"restart">("restart")  >> [&]{
+            std::printf("%s\n","restarting...");
+            return Goto<"start">; 
+        },
+        Case<"err">(__)             >> "err"
         
-    );
+    ),cmd_hash};
 
-    std::printf("Command [\"%*s\"] (Hash: %zu) -> %.*s\n",static_cast<int>(command.size()), command.data(), cmd_hash, static_cast<int>(response.size()), response.data());
+    
 }
-auto visit(auto&& arg) {
-    std::printf("\n=== Visit ===\n");
-    return match(arg.index()) (
-        Case(0)  >> std::integral_constant<size_t,0>{},
-        Case(1)  >> std::integral_constant<size_t,1>{},
-        Case(2)  >> std::integral_constant<size_t,2>{},
-        Case(__)   >> std::integral_constant<size_t,3>{}
-    );
-}
-
 
 constexpr bool is_even(int val) { return val % 2 == 0; }
-constexpr int add(int val,int val2) { return val + val2; }
 constexpr bool is_positive(int val) { return val > 0; }
-static_assert((pred<add>(bind_t<1>(1)) == 2).contains(1));
+template<typename T>
+constexpr T add(T val,T val2) { return val + val2; }
+
+static_assert((pred<[](int i1,int i2){return i1 + i2;},1>(2) == 4)(2));
 // Class for testing Member Functions
 struct User {
     std::string_view name;
     int age;
     bool active;
     
-    bool is_adult() const { return age >= 18; }
-    bool is_active() const { return active; }
+    constexpr bool is_adult() const { return age >= 18; }
+    constexpr bool is_active() const { return active; }
     constexpr bool echo(bool v) const { return v; }
+    // constexpr ~User() {}
+    // constexpr auto destroy() { this->~User();}
 };
 // static_assert((detail::Pattern<&User::is_adult,detail::OperationType::None>{} == 2).contains());
 
@@ -1336,7 +1964,7 @@ struct User {
 struct Validator {
     int min_threshold = 50;
 
-    bool exceeds_threshold(int val) const {
+    constexpr bool exceeds_threshold(int val) const {
         return val > min_threshold;
     }
 };
@@ -1351,33 +1979,34 @@ int main () {
     // -------------------------------------------------------------
     // 1. Standalone / Free Function Evaluation
     // -------------------------------------------------------------
-    // int number = -43;
-    // std::string_view num_res = match(number) (
-    //     Case(ProjectionCase(true,&is_even))     >> [] { return "Even Number"; },
-    //     Case(&is_positive) >> [] { return "Positive Odd Number"; },
-    //     [] { return "Other"; }
-    // );
-    // std::printf("Number %d -> %.*s\n", number, static_cast<int>(num_res.size()), num_res.data());
+    int number = 42;
+    std::string_view num_res = match(number) (
+        Case(pred<&is_even> == true)     >> [] { return "Even Number"; },
+        Case(pred<&is_positive> == true) >> [] { return "Positive Odd Number"; },
+        Case(__) >> [] { return "Other"; }
+    );
+    std::printf("Number %d -> %.*s\n", number, static_cast<int>(num_res.size()), num_res.data());
 
     // -------------------------------------------------------------
     // 2. Unbound Member Function Evaluation (Target is the Instance)
     // -------------------------------------------------------------
     constexpr User u1{"Alice", 21, true};
+    auto bp = detail::bind_fn<[](int ss1,const char* s1,int ss2,const char* s2){ std::printf("%.*s -> %.*s\n",ss1,s1,ss2,s2);}>{};
     static_assert(
-        match(u1) (
-            Case(pred<&User::echo>(bind_t<0>(true)) == true)  >> "echo",
-            Case(pred<&User::is_adult> >= 21)  >> "Adult User",
-            Case(pred<&User::active> == true) >> "Active Minor",
-            Case(__) >> "Inactive Minor"
+        match(User{"ha",22,false}) (
+            Case(pred<&User::echo,0>(true) == true)  >> "echo",
+            Case(pred<&User::is_adult> == true)                 >> "Adult User",
+            Case(pred<&User::active> == true)                 >> "Active Minor",
+            Case(__)                                          >> "Inactive Minor"
         ) == std::string_view("echo")
     );
     std::string_view user_res = match(u1) (
-        Case(pred<&User::is_adult> >= 21)  >> "Adult User",
-        Case(pred<&User::is_active> == true) >> "Active Minor",
-        Case(pred<&User::echo>(bind_t<0>(true)) == true) >> "Active Minor",
+        Case(pred<&User::is_adult> == true)  >> "Adult User",
+        Case(pred<&User::active> == true) >> "Active Minor",
+        Case(pred<&User::echo,0>(true) == true) >> "Active Minor",
         Case(__) >> "Inactive Minor"
     );
-    std::printf("%.*s -> %.*s\n", static_cast<int>(u1.name.size()), u1.name.data(), static_cast<int>(user_res.size()), user_res.data());
+    bp(static_cast<int>(u1.name.size()), u1.name.data(), static_cast<int>(user_res.size()), user_res.data());
     
     // std::variant<int,double,float> var;
     // var = 12.f;
@@ -1386,26 +2015,31 @@ int main () {
     // -------------------------------------------------------------
     // 3. Bound Member Function Evaluation (External Instance)
     // -------------------------------------------------------------
-    // Validator validator{30};
-    // int score = 75;
+    constexpr Validator validator{30};
+    int score = 75;
+    
+    static_assert([&]{
+        // constexpr int score = 75;
+        return match(55) (
+            Case(pred<&Validator::exceeds_threshold>(validator) == true) >> "Passed Validation",
+            Case(__) >> "Failed Validation"
+        ) == std::string_view{"Passed Validation"};}()
+    );
+    std::string_view val_res = match(score) (
+        Case(pred<&Validator::exceeds_threshold>(validator) == true) >> "Passed Validation",
+        Case(__) >> "Failed Validation"
+    );
+    std::printf("Score %d -> %.*s\n", score, static_cast<int>(val_res.size()), val_res.data());
 
-    // std::string_view val_res = match(score) (
-    //     Case(Predicate(&Validator::exceeds_threshold,&validator)) >> "Passed Validation",
-    //     "Failed Validation"
-    // );
-    // std::printf("Score %d -> %.*s\n", score, static_cast<int>(val_res.size()), val_res.data());
-
-    // 4. Numeric Range Showcase
     showcase_numeric_and_ranges(95);
     showcase_numeric_and_ranges(72);
     showcase_numeric_and_ranges(45);
 
-    // 4. Compile-Time Hash Labels Showcase
-    showcase_hash_labels("start");
-    showcase_hash_labels("stop");
-    showcase_hash_labels("pause7");
-    showcase_hash_labels("reboot");
-    showcase_hash_labels("rebootss");
+    std::printf("\n=== 2. StaticLabel Hash matching ===\n");
+    for (auto s : {"start","stop","pause","restart","reboot"}) {
+        auto [command,response,cmd_hash] = hash_labels(s);
+        std::printf("Command [\"%*s\"] (Hash: %zu) -> %.*s\n",static_cast<int>(command.size()), command.data(), cmd_hash, static_cast<int>(response.size()), response.data());
+    }
 
 
     struct s {
@@ -1418,7 +2052,7 @@ int main () {
             return i + s;
         }
     };
-    // constexpr s test = 20;
+    constexpr s test = 20;
     constexpr int num = 8;
     static_assert((0 < Var < 10 || Var >= 20) == num);
     static_assert(match(num) (
@@ -1429,20 +2063,17 @@ int main () {
         Case(__) >> false), "" );
     // constexpr int a = 0b1010;
     // static_assert(match(a) (
-    //     Case(bits_all_clear(0b0100 | 0b0001)) >> true,
+    //     Case(0b0100 | 0b0001) >> true,
     //     false), "" );
         
-    // match(test) (
-    //     Case(field(&s::i,20)) >> []{
-    //         std::printf("is 20");
-    //     },
-    //     Case(__) >> [&]() {
-    //         std::printf("default%d\n", test.i);
-    //     },
-    //     []{
-    //         std::printf("Error");
-    //     }
-    // );
+    match(test) (
+        Case(pred<&s::i> == 20) >> []{
+            std::printf("is 20");
+        },
+        Case(__) >> [&]() {
+            std::printf("default%d\n", test.i);
+        }
+    );
     std::printf("\n");
     int num2 = 0;
     for (int i = 0 ;i < 5; ++i) {
@@ -1468,7 +2099,7 @@ int main () {
             Case(__) >> []{
                 std::printf("is not range");
             }
-        );
+        )();
     }
 
     int arrtest[] {1,2,3,4,5,6,7,8};
@@ -1480,10 +2111,8 @@ int main () {
                 std::printf("%d, ", i);
             },
             Case(__) >> false
-        );
+        )();
     }
     std::printf("\n");
     return 1;
 }
-// Example test with identical range types:
-static_assert(detail::IntervalCompound(0 >= Var <= 15, 20 <= Var <= 30) == 15);
