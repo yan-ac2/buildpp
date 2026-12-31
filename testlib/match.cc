@@ -391,17 +391,17 @@ namespace detail {
     #undef DEFINE_MEMBER_FUNCTION_TRAITS
 
     template <typename T, typename = void>
-    struct callable_traits {
+    struct function_traits_util {
         using type = function_traits<T>;
     };
 
     template <typename T>
-    struct callable_traits<T, void_t<decltype(&remove_cvref_t<T>::operator())>> {
-        using type = typename callable_traits<decltype(&remove_cvref_t<T>::operator())>::type;
+    struct function_traits_util<T, void_t<decltype(&remove_cvref_t<T>::operator())>> {
+        using type = typename function_traits_util<decltype(&remove_cvref_t<T>::operator())>::type;
     };
 
     template <typename T>
-    using callable_traits_t = typename callable_traits<remove_cvref_t<T>>::type;
+    using function_traits_t = typename function_traits_util<remove_cvref_t<T>>::type;
 
     // template <typename T>
     // struct get_ref {
@@ -736,7 +736,7 @@ namespace detail {
     }
     template <auto Fn,size_t... I> 
     struct bind_fn{
-        using Traits = callable_traits_t<decltype(Fn)>; 
+        using Traits = function_traits_t<decltype(Fn)>; 
         using TempTuple = typename Traits::args_tuple_temp;
         using FilterTuple = type_from_index_invert<TempTuple,I...>;
         template<size_t Idx>
@@ -802,9 +802,9 @@ namespace detail {
             return invoke(detail::forward<T>(args)...);
         }
     };
-    template <auto Fn,size_t... I> requires (callable_traits_t<decltype(Fn)>::is_member_function && !is_class_v<decltype(Fn)>) 
+    template <auto Fn,size_t... I> requires (function_traits_t<decltype(Fn)>::is_member_function && !is_class_v<decltype(Fn)>) 
     struct bind_fn<Fn,I...>{
-        using Traits = callable_traits_t<decltype(Fn)>; 
+        using Traits = function_traits_t<decltype(Fn)>; 
         using TempTuple = typename Traits::args_tuple_temp;
         using FilterTuple = type_from_index_invert<TempTuple,I...>;
         template<size_t Idx>
@@ -872,7 +872,7 @@ namespace detail {
     };
     template <auto Fn> 
     struct bind_fn<Fn>{
-        using Traits = callable_traits_t<decltype(Fn)>; 
+        using Traits = function_traits_t<decltype(Fn)>; 
         using TempTuple = typename Traits::args_tuple_temp;
         static constexpr bool has_args {Traits::argc > 0};
 
@@ -895,9 +895,9 @@ namespace detail {
         }
     };
 
-    template <auto Fn> requires (callable_traits_t<decltype(Fn)>::is_member_function && !is_class_v<decltype(Fn)>) 
+    template <auto Fn> requires (function_traits_t<decltype(Fn)>::is_member_function && !is_class_v<decltype(Fn)>) 
     struct bind_fn<Fn>{
-        using Traits = callable_traits_t<decltype(Fn)>; 
+        using Traits = function_traits_t<decltype(Fn)>; 
         using TempTuple = typename Traits::args_tuple_temp;
         static constexpr bool has_args {Traits::argc > 0};
 
@@ -959,7 +959,7 @@ namespace detail {
     template <auto Fn, OperationType Op,size_t... I>
     struct Pattern<Fn,Op,Pattern_type::Free_function,I...> {
         using enum OperationType;
-        using Traits = callable_traits_t<decltype(Fn)>; 
+        using Traits = function_traits_t<decltype(Fn)>; 
         static constexpr bool has_args {Traits::argc > 0};
         using TempArgs = conditional_t<has_args,tuple<tuple_element_t<I, typename Traits::args_tuple_temp>...>, Wildcard>;
         static constexpr size_t diff {pack_size_v<typename Traits::args_tuple_temp> - pack_size_v<TempArgs>};
@@ -979,16 +979,16 @@ namespace detail {
     template <auto Fn, OperationType Op,size_t... I>
     struct Pattern<Fn,Op,Pattern_type::Binded_Free_function,I...> {
         using enum OperationType;
-        using Traits = callable_traits_t<decltype(Fn)>; 
+        using Traits = function_traits_t<decltype(Fn)>; 
         static constexpr bool has_args {Traits::argc > 0};
         using TempArgs = conditional_t<has_args,tuple<tuple_element_t<I, typename Traits::args_tuple_temp>...>, Wildcard>;
         static constexpr size_t diff {pack_size_v<typename Traits::args_tuple_temp> - pack_size_v<TempArgs>};
-        bind_fn<Fn,I...> c{};
+        bind_fn<Fn,I...> fn{};
         const Interval_t<Op, typename Traits::return_type> p{};
         
         template<typename... T>
         constexpr bool invoke(T&&... args) const noexcept requires (Op != None) {
-            return p.contains(c(detail::forward<T>(args)...));
+            return p.contains(fn(detail::forward<T>(args)...));
         }
         
         template<typename... T>
@@ -999,7 +999,7 @@ namespace detail {
     template <auto Fn, OperationType Op,size_t... I>
     struct Pattern<Fn,Op,Pattern_type::Functor,I...> {
         using enum OperationType;
-        using Traits = callable_traits_t<decltype(Fn)>;
+        using Traits = function_traits_t<decltype(Fn)>;
         using args_tuple = typename Traits::args_tuple_temp;
         static constexpr bool has_args {Traits::argc > 0};
         using TempArgs = conditional_t<has_args,tuple<tuple_element_t<I, args_tuple>...>, Wildcard>;
@@ -1018,16 +1018,16 @@ namespace detail {
     template <auto Fn, OperationType Op,size_t... I>
     struct Pattern<Fn,Op,Pattern_type::Binded_Functor,I...> {
         using enum OperationType;
-        using Traits = callable_traits_t<decltype(Fn)>;
+        using Traits = function_traits_t<decltype(Fn)>;
         using args_tuple = typename Traits::args_tuple_temp;
         static constexpr bool has_args {Traits::argc > 0};
         using TempArgs = conditional_t<has_args,tuple<tuple_element_t<I, args_tuple>...>, Wildcard>;
         static constexpr size_t diff {pack_size_v<args_tuple> - pack_size_v<TempArgs>};
-        bind_fn<Fn,I...> c;
+        bind_fn<Fn,I...> fn;
         const Interval_t<Op, typename Traits::return_type> p{};
         template<typename... T>
         constexpr bool invoke(T&&... args) const noexcept requires (Op != None) {
-            return p.contains(c(detail::forward(args)...));
+            return p.contains(fn(detail::forward(args)...));
         }
         template<typename... T>
         constexpr bool operator()(T&&... args) const {
@@ -1037,7 +1037,7 @@ namespace detail {
     template <auto Fn, OperationType Op,size_t... I>
     struct Pattern<Fn,Op,Pattern_type::Member_function,I...> {
         using enum OperationType;
-        using Traits = callable_traits_t<decltype(Fn)>;
+        using Traits = function_traits_t<decltype(Fn)>;
         using args_tuple = typename Traits::args_tuple_temp;
         static constexpr bool has_args {Traits::argc > 0};
         using TempArgs = conditional_t<has_args,tuple<tuple_element_t<I, args_tuple>...>, Wildcard>;
@@ -1054,15 +1054,15 @@ namespace detail {
     template <auto Fn, OperationType Op,size_t... I>
     struct Pattern<Fn,Op,Pattern_type::Binded_Member_function,I...> {
         using enum OperationType;
-        using Traits = callable_traits_t<decltype(Fn)>;
+        using Traits = function_traits_t<decltype(Fn)>;
         using args_tuple = typename Traits::args_tuple_temp;
         static constexpr bool has_args {Traits::argc > 0};
         using TempArgs = conditional_t<has_args,tuple<tuple_element_t<I, args_tuple>...>, Wildcard>;
         static constexpr size_t diff {pack_size_v<args_tuple> - pack_size_v<TempArgs>};
-        bind_fn<Fn,I...> c;
+        bind_fn<Fn,I...> fn;
         const Interval_t<Op, typename Traits::return_type> p{};
         constexpr bool invoke(const Traits::class_type& ins) const noexcept requires (Op != None) {
-            return p.contains(c(ins));
+            return p.contains(fn(ins));
         }
         constexpr bool operator()(const Traits::class_type& ins) const {
             return invoke(ins);
@@ -1071,7 +1071,7 @@ namespace detail {
     template <auto Fn, OperationType Op,size_t... I>
     struct Pattern<Fn,Op,Pattern_type::Instanced_Member_function,I...> {
         using enum OperationType;
-        using Traits = callable_traits_t<decltype(Fn)>;
+        using Traits = function_traits_t<decltype(Fn)>;
         using args_tuple = typename Traits::args_tuple_temp;
         static constexpr bool has_args {Traits::argc > 0};
         using TempArgs = conditional_t<has_args,tuple<tuple_element_t<I, args_tuple>...>, Wildcard>;
@@ -1090,17 +1090,17 @@ namespace detail {
     template <auto Fn, OperationType Op,size_t... I>
     struct Pattern<Fn,Op,Pattern_type::Binded_Instanced_Member_function,I...> {
         using enum OperationType;
-        using Traits = callable_traits_t<decltype(Fn)>;
+        using Traits = function_traits_t<decltype(Fn)>;
         using args_tuple = typename Traits::args_tuple_temp;
         static constexpr bool has_args {Traits::argc > 0};
         using TempArgs = conditional_t<has_args,tuple<tuple_element_t<I, args_tuple>...>, Wildcard>;
         static constexpr size_t diff {pack_size_v<args_tuple> - pack_size_v<TempArgs>};
         const Traits::class_type& ins;
-        bind_fn<Fn,I...> c;
+        bind_fn<Fn,I...> fn;
         const Interval_t<Op, typename Traits::return_type> p{};
         template<typename... T>
         constexpr bool invoke(T&&... args) const noexcept requires (Op != None) {
-            return p.contains(c(ins,detail::forward<T>(args)...));
+            return p.contains(fn(ins,detail::forward<T>(args)...));
         }
         template<typename... T>
         constexpr bool operator()(T&&... args) const {
@@ -1139,7 +1139,7 @@ namespace detail {
     template <typename Ret,typename... Args,Ret (Fn)(Args...),size_t... I>
     struct Pattern_construct<Fn,OperationType::None,Pattern_type::None,I...> {
         using enum OperationType;
-        using pTraits = callable_traits_t<decltype(Fn)>;
+        using pTraits = function_traits_t<decltype(Fn)>;
         using TempTuple = typename pTraits::args_tuple_temp;
         template<OperationType Op>
         using return_t = Pattern<Fn,Op,Pattern_type::Free_function,I...>;
@@ -1178,10 +1178,10 @@ namespace detail {
             return Pattern_construct<Fn,None,Pattern_type::Binded_Free_function,Ty::Idx...>{(detail::forward<typename Ty::type>(args.value))...};
         }
     };
-    template <auto Fn,size_t... I> requires (callable_traits_t<decltype(Fn)>::is_member_function)
+    template <auto Fn,size_t... I> requires (function_traits_t<decltype(Fn)>::is_member_function)
     struct Pattern_construct<Fn,OperationType::None,Pattern_type::None,I...> {
         using enum OperationType;
-        using pTraits = callable_traits_t<decltype(Fn)>;
+        using pTraits = function_traits_t<decltype(Fn)>;
         using TempTuple = typename pTraits::args_tuple_temp;
         static constexpr bool is_functor = is_class_v<decltype(Fn)>;
         template<OperationType Op>
@@ -1236,7 +1236,7 @@ namespace detail {
 
     };
     
-    template <typename ClassType, typename MemType, MemType ClassType::*Field> requires (!callable_traits_t<decltype(Field)>::is_member_function)
+    template <typename ClassType, typename MemType, MemType ClassType::*Field> requires (!function_traits_t<decltype(Field)>::is_member_function)
     struct Pattern_construct<Field,OperationType::None,Pattern_type::None> {
 
         using enum OperationType;
@@ -1310,7 +1310,7 @@ namespace detail {
     template <auto Fn,size_t... I> 
     struct Pattern_construct<Fn,OperationType::None,Pattern_type::Binded_Free_function,I...> {
         using enum OperationType;
-        using pTraits = callable_traits_t<decltype(Fn)>;
+        using pTraits = function_traits_t<decltype(Fn)>;
 
         bind_fn<Fn,I...> c{};
         template<OperationType Op>
@@ -1345,7 +1345,7 @@ namespace detail {
     template <auto Fn,size_t... I> 
     struct Pattern_construct<Fn,OperationType::None,Pattern_type::Binded_Functor,I...> {
         using enum OperationType;
-        using pTraits = callable_traits_t<decltype(Fn)>;
+        using pTraits = function_traits_t<decltype(Fn)>;
 
         bind_fn<Fn,I...> c{};
         template<OperationType Op>
@@ -1381,7 +1381,7 @@ namespace detail {
     template <auto Fn,size_t... I>
     struct Pattern_construct<Fn,OperationType::None,Pattern_type::Binded_Member_function,I...> {
         using enum OperationType;
-        using pTraits = callable_traits_t<decltype(Fn)>;
+        using pTraits = function_traits_t<decltype(Fn)>;
 
         bind_fn<Fn,I...> c{};
         template<OperationType Op>
@@ -1416,7 +1416,7 @@ namespace detail {
     template <auto Fn> 
     struct Pattern_construct<Fn,OperationType::None,Pattern_type::Instanced_Member_function> {
         using enum OperationType;
-        using pTraits = callable_traits_t<decltype(Fn)>;
+        using pTraits = function_traits_t<decltype(Fn)>;
         const pTraits::class_type& ins;
 
         template<OperationType Op>
@@ -1451,7 +1451,7 @@ namespace detail {
     template <auto Fn,size_t... I> 
     struct Pattern_construct<Fn,OperationType::None,Pattern_type::Binded_Instanced_Member_function,I...> {
         using enum OperationType;
-        using pTraits = callable_traits_t<decltype(Fn)>;
+        using pTraits = function_traits_t<decltype(Fn)>;
         using TempTuple = typename pTraits::args_tuple_temp;
         using TempArgs = conditional_t<(pTraits::argc > 0),tuple<tuple_element_t<I, TempTuple>...>, Wildcard>; 
         static constexpr Pattern_type is_mem_fn {Pattern_type::Binded_Instanced_Member_function};
@@ -1516,7 +1516,7 @@ namespace detail {
 
     template <typename ActionType, typename ContextType> 
     struct invoke_action{
-        using FnTrait      = callable_traits_t<ActionType>;
+        using FnTrait      = function_traits_t<ActionType>;
         static constexpr size_t argc {FnTrait::argc};
         static constexpr bool is_function {FnTrait::is_function || FnTrait::is_member_function};
 

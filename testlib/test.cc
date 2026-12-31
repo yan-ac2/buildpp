@@ -905,44 +905,6 @@ constexpr decltype(auto) get(tup<T...>&& t) {
 //     return std::launder(static_cast<T>(ptr));
 // };
 
-template<class T>
-struct offset_pointer {
-    T* off {nullptr};
-
-    constexpr offset_pointer operator += (std::size_t s) {
-        offset_pointer temp {off}; off += s;
-        return temp;
-    }
-    template <class Ret>
-    constexpr Ret& get() {
-        void* temp {off}; off += sizeof(Ret);
-        return *static_cast<Ret*>(temp);
-    }
-    
-    constexpr operator void*() {
-        return off;
-    }
-    template<class To>
-    constexpr operator To*() {
-        return static_cast<To*>(static_cast<void*>(off));
-    }
-};
-template<class Fn>
-struct make_args;
-template<class Ret ,class... Args>
-struct make_args<Ret(*)(Args...) noexcept> {
-    template<class Argss>
-    using Args_helper = std::conditional_t< std::is_pointer_v<Argss>, Argss , std::conditional_t<std::is_lvalue_reference_v<Argss>, Argss ,Argss&&>>;
-    using Args_t = std::tuple<Args...>;
-    Args_t* tup;
-    constexpr make_args (void* b,Args&&... a) : 
-    tup(std::construct_at(static_cast<Args_t*>(b), std::forward<decltype(a)>(a)...))
-    {
-
-    }
-
-};
-
 template <auto V>
 struct comptime {
     constexpr operator decltype(V)() {
@@ -955,22 +917,31 @@ inline constexpr auto comptime_v = comptime<V>{};
 template<auto Fn>
 struct fn_ref {
     using traits = function_traits_t<decltype(Fn)>;
+    using fn_t = traits::fn_type ;
     using ret_t = traits::return_type;
-    template<class... Args> requires (std::constructible_from<typename traits::args_tuple,Args...>)
-    constexpr ret_t operator()(Args&&... a) {
+    template<class... Args> requires (std::is_same_v<decltype(std::declval<fn_t>()(std::declval<Args>()...)),ret_t>)
+    constexpr ret_t operator()(Args&&... a) noexcept {
         return (Fn)(std::forward<decltype(a)>(a)...);
     };
 };
+template<class T>
+static constexpr bool is_fn_ref = false; 
+template<auto T>
+static constexpr bool is_fn_ref<fn_ref<T>> = true; 
 template <auto V>
 inline constexpr auto fn_ref_v = fn_ref<V>{};
-template <class Fn> 
-struct caller {
+
+template <class Fn>
+struct binded_fn {};
+template <class Fn> requires (!is_fn_ref<std::remove_cvref_t<Fn>>)
+struct binded_fn<Fn> {
     using traits = function_traits_t<Fn>;
+    using fn_t = traits::fn_type ;
     using ret_t = traits::return_type;
     Fn fn;
-    traits::args_tuple const args;
+    traits::args_tuple args;
     template<class... Args> requires (std::constructible_from<typename traits::args_tuple,Args...>)
-    constexpr caller (Fn&& f,Args&&... a) : fn(f) , args(std::forward<decltype(a)>(a)...) {}
+    constexpr binded_fn (Fn&& f,Args&&... a) : fn{f} , args{std::forward<decltype(a)>(a)...} {}
     constexpr ret_t operator()() {
         return [this]<std::size_t... I> (std::index_sequence<I...>) {
             return (fn)(std::get<I>(args)...);
@@ -978,37 +949,40 @@ struct caller {
     };
 };
 template <auto Fn>
-struct caller<fn_ref<Fn>> {
-    using traits = function_traits_t<decltype(Fn)>;
+struct binded_fn<fn_ref<Fn>> {
+    using f_ref = fn_ref<Fn>;
+    using traits = f_ref::traits;
     using ret_t = traits::return_type;
-    traits::args_tuple const args;
+    traits::args_tuple args;
     template<class... Args> requires (std::constructible_from<typename traits::args_tuple,Args...>)
-    constexpr caller (Args&&... a) : args(std::forward<decltype(a)>(a)...) {}
+    constexpr binded_fn (Args&&... a) : args{std::forward<decltype(a)>(a)...} {}
     constexpr ret_t operator()() {
         return [this]<std::size_t... I> (std::index_sequence<I...>) {
             return (Fn)(std::get<I>(args)...);
         }(typename traits::idx_seq{});;
     };
 };
-template<class Ret,class Fn_s>
-inline constexpr Ret invoke_fn (void* ptr) noexcept {
-    return (*static_cast<Fn_s*>(ptr))();
-};
-template<class Ret,class Fn_s>
-inline constexpr Ret invoke_fn (const void* ptr) noexcept {
-    return (*static_cast<Fn_s*>(ptr))();
-};
-template<class Fn_T>
-inline constexpr void destroy (void* ptr) noexcept {
-    std::destroy_at(static_cast<Fn_T*>(static_cast<void*>(ptr)));
-};
-
+template<class T>
+inline constexpr bool is_binded_fn = false;
+template<class T>
+inline constexpr bool is_binded_fn<binded_fn<T>> = true;
 template <typename Ret>
 struct task {
-    // using invoke_t = Ret(*)(void*) noexcept;
-    using invoke_t = Ret(*)(void*) noexcept;
-    using invoke_ct = Ret(*)(const void*) noexcept;
-    using destroy_t = void(&)(void*) noexcept;
+    template<class Fn_t> requires (is_binded_fn<Fn_t>)
+    inline constexpr Ret invoke_fn (void* ptr) noexcept {
+        return (*static_cast<Fn_t*>(ptr))();
+    };
+    template<class Fn_t> requires (is_binded_fn<Fn_t>)
+    inline constexpr Ret invoke_fn (const void* ptr) const noexcept {
+        return (*static_cast<Fn_t*>(ptr))();
+    };
+    template<class Fn_t> requires (is_binded_fn<Fn_t>)
+    inline constexpr void destroy (void* ptr) noexcept {
+        std::destroy_at(static_cast<Fn_t*>(static_cast<void*>(ptr)));
+    };
+    using invoke_t = Ret(task::*)( void*) noexcept;
+    using invoke_ct = Ret(task::*)(const void*) const noexcept;
+    using destroy_t = void(task::*)(void*) noexcept;
     
     union i {
         invoke_t m;
@@ -1022,35 +996,36 @@ struct task {
     alignas(std::max_align_t) storage_t buffer;
 
 
-    template<class Fn,class... Args,class Fn_t = caller<Fn>> 
+    
+    template<class Fn,class... Args,class Fn_t = binded_fn<Fn>> 
     constexpr task(Fn&& fn,Args&&... args) noexcept requires(std::is_same_v<typename Fn_t::ret_t, Ret>)
-    : invoker(static_cast<std::conditional_t<std::is_const_v<Fn>, invoke_ct, invoke_t>>(invoke_fn<Ret,Fn_t>)),
-    destructor(destroy<Fn_t>)
+    : invoker(static_cast<std::conditional_t<std::is_const_v<Fn>, invoke_ct, invoke_t>>(&task::invoke_fn<Fn_t>)),
+    destructor(&task::destroy<Fn_t>)
     {
         static_assert(sizeof(Fn_t) <= sizeof(storage_t), "Callable too large for in-place buffer");
         static_assert(alignof(Fn_t) <= alignof(std::max_align_t), "Alignment mismatch");
         Fn_t* ptr = static_cast<Fn_t*>(static_cast<void*>(buffer));
-        std::construct_at(ptr,std::forward<decltype(fn)>(fn),std::forward<decltype(args)>(args)...);
+        std::construct_at(ptr,std::move(fn),std::forward<decltype(args)>(args)...);
     }
-    template<auto Fn,class... Args,class Fn_t = caller<fn_ref<Fn>>> 
-    constexpr task(fn_ref<Fn>,Args&&... args) noexcept 
-    requires(std::is_same_v<typename Fn_t::ret_t, Ret>)
-    : invoker(static_cast<std::conditional_t<std::is_const_v<Fn_t>, invoke_ct, invoke_t>>(invoke_fn<Ret,Fn_t>)),
-    destructor(destroy<Fn_t>)
+    template<auto Fn,class... Args,class Fn_t = binded_fn<fn_ref<Fn>> > 
+    constexpr task(fn_ref<Fn>,Args&&... args) noexcept requires(std::is_same_v<typename Fn_t::ret_t, Ret>)
+    : invoker(static_cast<std::conditional_t<std::is_const_v<decltype((destructor))>, invoke_ct, invoke_t>>(&task::invoke_fn<Fn_t>)),
+    destructor(&task::destroy<Fn_t>)
     {
+        // using Fn_t = caller<std::remove_cvref_t<fn_ref<Fn>>>;
         static_assert(sizeof(Fn_t) <= sizeof(storage_t), "Callable too large for in-place buffer");
         static_assert(alignof(Fn_t) <= alignof(std::max_align_t), "Alignment mismatch");
         Fn_t* ptr = static_cast<Fn_t*>(static_cast<void*>(buffer));
         std::construct_at(ptr,std::forward<decltype(args)>(args)...);
     }
     constexpr ~task() noexcept {
-        (destructor)(buffer);
+        (this->*destructor)(buffer);
     }
     constexpr Ret run() const {
-        return (invoker.c)(buffer); 
+        return (this->*invoker.c)(buffer); 
     }
     constexpr Ret run() {
-        return (invoker.m)(buffer); 
+        return (this->*invoker.m)(buffer); 
     }
 
 };
@@ -1071,7 +1046,7 @@ constexpr int test3 (int v,test2 v2) noexcept {
 }
 int main() {
     // auto b = binder<test3,0,1>{1,{2}};
-    test2 s{2};
+    const test2 s{2};
     // int sss = 2;
     const task<int> fnc[] {
         {test3,2,s},
