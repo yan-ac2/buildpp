@@ -786,133 +786,96 @@ constexpr decltype(auto) get(tup<T...>&& t) {
     } 
 }
 
-    // Base helper for non-member argument traits
-    template <typename Ret, typename... Args>
-    struct function_traits_base {
-        using return_type     = Ret;
-        using args_tuple      = std::tuple<Args...>;
-        using args_tuple_temp = std::tuple<std::decay_t<Args>...>; // Value types to prevent dangling refs
-        using args_tuple_ptr  = std::tuple<std::add_pointer_t<std::decay_t<Args>>...>;
-        using idx_seq         = std::make_index_sequence<sizeof...(Args)>;
+// Base helper for non-member argument traits
+template <typename Ret, typename... Args>
+struct function_traits_base {
+    using return_type     = Ret;
+    using args_tuple      = std::tuple<Args...>;
+    template<class... Add>
+    using args_tuple_add  = std::tuple<Add...,Args...>;
+    using args_tuple_temp = std::tuple<std::decay_t<Args>...>; // Value types to prevent dangling refs
+    using args_tuple_ptr  = std::tuple<std::add_pointer_t<std::decay_t<Args>>...>;
+    using idx_seq         = std::make_index_sequence<sizeof...(Args)>;
 
-        static constexpr size_t argc = sizeof...(Args);
+    static constexpr size_t argc = sizeof...(Args);
 
-        template <size_t N>
-        using arg_type = std::tuple_element_t<N, args_tuple>;
-    };
-
-    // 1. Correct Primary Template (Single parameter T)
-    template <typename T, typename = void>
-    struct function_traits_impl : function_traits_base<T> {
-        static constexpr bool is_function          = false;
-        static constexpr bool is_member_function   = false;
-        static constexpr bool is_noexcept          = false;
-    };
-    #define DEFINE_FUNCTION_TRAITS(ACCESSOR,QUALIFIERS,NOEXCEPT_VAL) \
-    template <typename Ret, typename... Args>                \
-    struct function_traits_impl<Ret ACCESSOR (Args...) QUALIFIERS>\
-    : function_traits_base<Ret, Args...> {                   \
-        using fn_type = Ret ACCESSOR (Args...) QUALIFIERS ;  \
-        static constexpr bool is_function         = true;        \
-        static constexpr bool is_member_function  = false;       \
-        static constexpr bool is_noexcept         = NOEXCEPT_VAL;\
-    };                                                       
-    // DEFINE_FUNCTION_TRAITS(,noexcept volatile,true)
-    
-    DEFINE_FUNCTION_TRAITS(,,false)
-    DEFINE_FUNCTION_TRAITS(,volatile,false)
-    DEFINE_FUNCTION_TRAITS((*),,false)
-    DEFINE_FUNCTION_TRAITS((&),,false)
-    
-    DEFINE_FUNCTION_TRAITS(,noexcept,true)
-    DEFINE_FUNCTION_TRAITS((*),noexcept,true)
-    DEFINE_FUNCTION_TRAITS((&),noexcept,true)
-
-    DEFINE_FUNCTION_TRAITS(, const, false)
-    DEFINE_FUNCTION_TRAITS(, const noexcept, true)
-    DEFINE_FUNCTION_TRAITS(, const volatile, false)
-    DEFINE_FUNCTION_TRAITS(, const volatile noexcept, true)
-
-    #undef DEFINE_FUNCTION_TRAITS
-    #undef EMPTY
-
-    // Macro helper to generate member function pointer specializations cleanly
-    #define DEFINE_MEMBER_FUNCTION_TRAITS(QUALIFIERS, NOEXCEPT_VAL)                         \
-    template <typename Ret, typename Class, typename... Args>                               \
-    struct function_traits_impl<Ret (Class::*)(Args...) QUALIFIERS>                              \
-        : function_traits_base<Ret, Args...> {                                              \
-        using class_type = Class;                                                           \
-        using fn_type    = Ret (Class::*)(Args...) QUALIFIERS;                              \
-        using args_tuple_class_temp = std::tuple<Class*, std::decay_t<Args>...>;                      \
-        static constexpr bool is_function        = true;                                   \
-        static constexpr bool is_member_function = true;                                    \
-        static constexpr bool is_noexcept        = NOEXCEPT_VAL;                            \
-    };
-
-    // Generate for standard combinations of const / volatile / ref / noexcept
-    DEFINE_MEMBER_FUNCTION_TRAITS(, false)
-    DEFINE_MEMBER_FUNCTION_TRAITS(const, false)
-    DEFINE_MEMBER_FUNCTION_TRAITS(volatile, false)
-    DEFINE_MEMBER_FUNCTION_TRAITS(const volatile, false)
-    DEFINE_MEMBER_FUNCTION_TRAITS(&, false)
-    DEFINE_MEMBER_FUNCTION_TRAITS(const &, false)
-    DEFINE_MEMBER_FUNCTION_TRAITS(&&, false)
-
-    DEFINE_MEMBER_FUNCTION_TRAITS(noexcept, true)
-    DEFINE_MEMBER_FUNCTION_TRAITS(const noexcept, true)
-    DEFINE_MEMBER_FUNCTION_TRAITS(volatile noexcept, true)
-    DEFINE_MEMBER_FUNCTION_TRAITS(const volatile noexcept, true)
-    DEFINE_MEMBER_FUNCTION_TRAITS(& noexcept, true)
-    DEFINE_MEMBER_FUNCTION_TRAITS(const & noexcept, true)
-    DEFINE_MEMBER_FUNCTION_TRAITS(&& noexcept, true)
-
-    #undef DEFINE_MEMBER_FUNCTION_TRAITS
-
-    template <typename T, typename = void>
-    struct function_traits {
-        using type = function_traits_impl<T>;
-    };
-
-    template <typename T>
-    struct function_traits<T, std::void_t<decltype(&std::remove_cvref_t<T>::operator())>> {
-        using type = typename function_traits<decltype(&std::remove_cvref_t<T>::operator())>::type;
-    };
-
-    template <typename T>
-    using function_traits_t = typename function_traits<std::remove_cvref_t<T>>::type;
-
-// template<class Fn_t,class Args_t,class Is>
-// struct fucntion_storage;
-// template<class Fn_t,template <class...>class Tup,template <class IT,IT...>class Is,class... Args_t,size_t... I>
-// struct fucntion_storage<Fn_t,Tup<Args_t...>,Is<size_t,I...>> {
-//     Fn_t fn;
-//     Tup<Args_t...> args_t;
-//     constexpr fucntion_storage(Fn_t&& fn,Args_t&&... args) : fn(fn) , args_t{args...} {}
-//     constexpr auto operator()() {
-//         return (fn)(std::get<I>(args_t)...);
-//     }
-//     constexpr auto operator()() const {
-//         return (fn)(std::get<I>(args_t)...);
-//     }
-// };
-// template<class T>
-// static constexpr decltype(auto) as (void* ptr) noexcept {
-//     return 
-//     std::launder(static_cast<T>(ptr));
-// };
-// template<class T>
-// static constexpr decltype(auto) as (const void* ptr) noexcept {
-//     return std::launder(static_cast<T>(ptr));
-// };
-
-template <auto V>
-struct comptime {
-    constexpr operator decltype(V)() {
-        return V;
-    }
+    template <size_t N>
+    using arg_type = std::tuple_element_t<N, args_tuple>;
 };
-template <auto V>
-inline constexpr auto comptime_v = comptime<V>{};
+
+// 1. Correct Primary Template (Single parameter T)
+template <typename T, typename = void>
+struct function_traits_impl : function_traits_base<T> {
+    static constexpr bool is_function          = false;
+    static constexpr bool is_member_function   = false;
+    static constexpr bool is_noexcept          = false;
+};
+#define DEFINE_FUNCTION_TRAITS(ACCESSOR,QUALIFIERS,NOEXCEPT_VAL) \
+template <typename Ret, typename... Args>                \
+struct function_traits_impl<Ret ACCESSOR (Args...) QUALIFIERS>\
+: function_traits_base<Ret, Args...> {                   \
+    using fn_type = Ret ACCESSOR (Args...) QUALIFIERS ;  \
+    static constexpr bool is_function         = true;        \
+    static constexpr bool is_member_function  = false;       \
+    static constexpr bool is_noexcept         = NOEXCEPT_VAL;\
+};                                                       
+DEFINE_FUNCTION_TRAITS(,,false)
+DEFINE_FUNCTION_TRAITS(,volatile,false)
+DEFINE_FUNCTION_TRAITS(,noexcept,true)
+// DEFINE_FUNCTION_TRAITS(,noexcept volatile,true)
+
+DEFINE_FUNCTION_TRAITS((*),,false)
+DEFINE_FUNCTION_TRAITS((*),noexcept,true)
+
+DEFINE_FUNCTION_TRAITS((&),,false)
+DEFINE_FUNCTION_TRAITS((&),noexcept,true)
+
+#undef DEFINE_FUNCTION_TRAITS
+
+// Macro helper to generate member function pointer specializations cleanly
+#define DEFINE_MEMBER_FUNCTION_TRAITS(QUALIFIERS, NOEXCEPT_VAL)                         \
+template <typename Ret, typename Class, typename... Args>                               \
+struct function_traits_impl<Ret (Class::*)(Args...) QUALIFIERS>                              \
+    : function_traits_base<Ret, Args...> {                                              \
+    using class_type = Class;                                                           \
+    using fn_type    = Ret (Class::*)(Args...) QUALIFIERS;                              \
+    using args_tuple_class_temp = std::tuple<Class*, std::decay_t<Args>...>;                      \
+    static constexpr bool is_function        = true;                                   \
+    static constexpr bool is_member_function = true;                                    \
+    static constexpr bool is_noexcept        = NOEXCEPT_VAL;                            \
+};
+
+// Generate for standard combinations of const / volatile / ref / noexcept
+DEFINE_MEMBER_FUNCTION_TRAITS(, false)
+DEFINE_MEMBER_FUNCTION_TRAITS(&, false)
+DEFINE_MEMBER_FUNCTION_TRAITS(&&, false)
+DEFINE_MEMBER_FUNCTION_TRAITS(noexcept, true)
+DEFINE_MEMBER_FUNCTION_TRAITS(& noexcept, true)
+DEFINE_MEMBER_FUNCTION_TRAITS(&& noexcept, true)
+DEFINE_MEMBER_FUNCTION_TRAITS(volatile, false)
+DEFINE_MEMBER_FUNCTION_TRAITS(volatile noexcept, true)
+DEFINE_MEMBER_FUNCTION_TRAITS(const, false)
+DEFINE_MEMBER_FUNCTION_TRAITS(const &, false)
+DEFINE_MEMBER_FUNCTION_TRAITS(const noexcept, true)
+DEFINE_MEMBER_FUNCTION_TRAITS(const & noexcept, true)
+DEFINE_MEMBER_FUNCTION_TRAITS(const volatile, false)
+DEFINE_MEMBER_FUNCTION_TRAITS(const volatile noexcept, true)
+
+
+#undef DEFINE_MEMBER_FUNCTION_TRAITS
+
+template <class T>
+struct function_traits {
+    using type = function_traits_impl<T>;
+};
+
+template <class T> requires requires {&T::operator();}
+struct function_traits<T> {
+    using type = typename function_traits<decltype(&std::remove_cvref_t<T>::operator())>::type;
+};
+
+template <class T>
+using function_traits_t = typename function_traits<std::remove_cvref_t<T>>::type;
 
 template<auto Fn>
 struct fn_ref {
@@ -924,12 +887,22 @@ struct fn_ref {
         return (Fn)(std::forward<decltype(a)>(a)...);
     };
 };
+template<class Ret,class... Args,Ret (&Fn)(Args...)>
+struct fn_ref<Fn> {
+    using traits = function_traits_t<decltype(Fn)>;
+    using fn_t = traits::fn_type ;
+    using ret_t = traits::return_type;
+    // template<class... Args> requires (std::is_same_v<decltype(std::declval<fn_t>()(std::declval<Args>()...)),ret_t>)
+    constexpr ret_t operator()(Args&&... a) noexcept {
+        return (Fn)(std::forward<decltype(a)>(a)...);
+    };
+};
 template<class T>
 static constexpr bool is_fn_ref = false; 
 template<auto T>
 static constexpr bool is_fn_ref<fn_ref<T>> = true; 
 template <auto V>
-inline constexpr auto fn_ref_v = fn_ref<V>{};
+static constexpr auto fn_ref_v = fn_ref<V>{};
 
 template <class Fn>
 struct binded_fn {};
@@ -938,13 +911,14 @@ struct binded_fn<Fn> {
     using traits = function_traits_t<Fn>;
     using fn_t = traits::fn_type ;
     using ret_t = traits::return_type;
-    Fn fn;
-    traits::args_tuple args;
-    template<class... Args> requires (std::constructible_from<typename traits::args_tuple,Args...>)
-    constexpr binded_fn (Fn&& f,Args&&... a) : fn{f} , args{std::forward<decltype(a)>(a)...} {}
+    using Args_t = traits::template args_tuple_add<Fn>;
+    // Fn fn;
+    Args_t args;
+    template<class... Args> requires requires {::new((void*)0) Args_t{std::declval<Fn>(),std::declval<Args>()...};}
+    constexpr binded_fn (Fn&& f,Args&&... a) : args{std::forward<decltype(f)>(f),std::forward<decltype(a)>(a)...} {}
     constexpr ret_t operator()() {
         return [this]<std::size_t... I> (std::index_sequence<I...>) {
-            return (fn)(std::get<I>(args)...);
+            return (std::get<0>(args))(std::get<I + 1>(args)...);
         }(typename traits::idx_seq{});;
     };
 };
@@ -954,7 +928,7 @@ struct binded_fn<fn_ref<Fn>> {
     using traits = f_ref::traits;
     using ret_t = traits::return_type;
     traits::args_tuple args;
-    template<class... Args> requires (std::constructible_from<typename traits::args_tuple,Args...>)
+    template<class... Args> requires requires {::new((void*)0) traits::args_tuple{std::declval<Args>()...};}
     constexpr binded_fn (Args&&... a) : args{std::forward<decltype(a)>(a)...} {}
     constexpr ret_t operator()() {
         return [this]<std::size_t... I> (std::index_sequence<I...>) {
@@ -963,69 +937,84 @@ struct binded_fn<fn_ref<Fn>> {
     };
 };
 template<class T>
-inline constexpr bool is_binded_fn = false;
+static constexpr bool is_binded_fn = false;
 template<class T>
-inline constexpr bool is_binded_fn<binded_fn<T>> = true;
+static constexpr bool is_binded_fn<binded_fn<T>> = true;
+
+template<class Ret,class Fn_t> requires (is_binded_fn<Fn_t>)
+inline constexpr Ret invoke_fn (void* ptr) noexcept {
+    return (*static_cast<Fn_t*>(ptr))();
+};
+template<class Ret,class Fn_t> requires (is_binded_fn<Fn_t>)
+inline constexpr Ret invoke_fn (const void* ptr) noexcept {
+    return (*static_cast<Fn_t*>(ptr))();
+};
+template<class Fn_t> requires (is_binded_fn<Fn_t>)
+inline constexpr void destroy (void* ptr) noexcept {
+    static_cast<Fn_t*>(ptr)->~Fn_t();
+};
 template <typename Ret>
 struct task {
-    template<class Fn_t> requires (is_binded_fn<Fn_t>)
-    inline constexpr Ret invoke_fn (void* ptr) noexcept {
-        return (*static_cast<Fn_t*>(ptr))();
+    enum {
+        invoke_idx = 0,
+        destroy_idx,
+        count,
     };
-    template<class Fn_t> requires (is_binded_fn<Fn_t>)
-    inline constexpr Ret invoke_fn (const void* ptr) const noexcept {
-        return (*static_cast<Fn_t*>(ptr))();
-    };
-    template<class Fn_t> requires (is_binded_fn<Fn_t>)
-    inline constexpr void destroy (void* ptr) noexcept {
-        std::destroy_at(static_cast<Fn_t*>(static_cast<void*>(ptr)));
-    };
-    using invoke_t = Ret(task::*)( void*) noexcept;
-    using invoke_ct = Ret(task::*)(const void*) const noexcept;
-    using destroy_t = void(task::*)(void*) noexcept;
+    using invoke_t = Ret(*)(void*) noexcept;
+    using invoke_ct = Ret(*)(const void*) noexcept;
+    using destroy_t = void(*)(void*) noexcept;
+    template<bool Pred>
+    using is_const_fn = std::conditional_t<Pred, invoke_ct, invoke_t>;
     
-    union i {
+    union invoker {
         invoke_t m;
         invoke_ct c;
-        constexpr i(invoke_t&& ptr)  noexcept : m{std::forward<decltype(ptr)>(ptr)} {}
-        constexpr i(invoke_ct&& ptr) noexcept : c{std::forward<decltype(ptr)>(ptr)} {}
-    } ;
-    i invoker;
-    destroy_t destructor;
-    using storage_t = std::byte[64 - (8 + sizeof(invoker))];
+        destroy_t destructor;
+        // constexpr invoker(invoke_t&& ptr)  noexcept : m{std::forward<decltype(ptr)>(ptr)} {}
+        // constexpr invoker(invoke_ct&& ptr) noexcept : c{std::forward<decltype(ptr)>(ptr)} {}
+        // constexpr invoker(destroy_t&& ptr) noexcept : destructor{std::forward<decltype(ptr)>(ptr)} {}
+    };
+    invoker action[count];
+    using storage_t = std::byte[64 - (sizeof(action))];
     alignas(std::max_align_t) storage_t buffer;
 
 
     
     template<class Fn,class... Args,class Fn_t = binded_fn<Fn>> 
     constexpr task(Fn&& fn,Args&&... args) noexcept requires(std::is_same_v<typename Fn_t::ret_t, Ret>)
-    : invoker(static_cast<std::conditional_t<std::is_const_v<Fn>, invoke_ct, invoke_t>>(&task::invoke_fn<Fn_t>)),
-    destructor(&task::destroy<Fn_t>)
+    : action{invoker{static_cast<is_const_fn<std::is_const_v<decltype((action))>>>(invoke_fn<Ret,Fn_t>)},invoker{.destructor=destroy<Fn_t>}}
     {
         static_assert(sizeof(Fn_t) <= sizeof(storage_t), "Callable too large for in-place buffer");
         static_assert(alignof(Fn_t) <= alignof(std::max_align_t), "Alignment mismatch");
-        Fn_t* ptr = static_cast<Fn_t*>(static_cast<void*>(buffer));
-        std::construct_at(ptr,std::move(fn),std::forward<decltype(args)>(args)...);
+        ::new(buffer) Fn_t{std::forward<decltype(fn)>(fn),std::forward<decltype(args)>(args)...};
+        // Fn_t* ptr = static_cast<Fn_t*>(static_cast<void*>(buffer));
+        // std::construct_at(ptr,std::move(fn),std::forward<decltype(args)>(args)...);
     }
     template<auto Fn,class... Args,class Fn_t = binded_fn<fn_ref<Fn>> > 
     constexpr task(fn_ref<Fn>,Args&&... args) noexcept requires(std::is_same_v<typename Fn_t::ret_t, Ret>)
-    : invoker(static_cast<std::conditional_t<std::is_const_v<decltype((destructor))>, invoke_ct, invoke_t>>(&task::invoke_fn<Fn_t>)),
-    destructor(&task::destroy<Fn_t>)
+    : action{invoker{static_cast<is_const_fn<std::is_const_v<decltype((action))>>>(invoke_fn<Ret,Fn_t>)},invoker{.destructor=destroy<Fn_t>}}
     {
         // using Fn_t = caller<std::remove_cvref_t<fn_ref<Fn>>>;
         static_assert(sizeof(Fn_t) <= sizeof(storage_t), "Callable too large for in-place buffer");
         static_assert(alignof(Fn_t) <= alignof(std::max_align_t), "Alignment mismatch");
-        Fn_t* ptr = static_cast<Fn_t*>(static_cast<void*>(buffer));
-        std::construct_at(ptr,std::forward<decltype(args)>(args)...);
+        ::new(buffer) Fn_t{std::forward<decltype(args)>(args)...};
+        // Fn_t* ptr = static_cast<Fn_t*>(static_cast<void*>(buffer));
+        // std::construct_at(ptr,std::forward<decltype(args)>(args)...);
     }
     constexpr ~task() noexcept {
-        (this->*destructor)(buffer);
+        (action[destroy_idx].destructor)(buffer);
     }
     constexpr Ret run() const {
-        return (this->*invoker.c)(buffer); 
+        return (action[invoke_idx].c)(buffer); 
     }
     constexpr Ret run() {
-        return (this->*invoker.m)(buffer); 
+        return (action[invoke_idx].m)(buffer); 
+    }
+    constexpr Ret operator()() const {
+        return run(); 
+    }
+    constexpr Ret operator()()  {
+        return run(); 
     }
 
 };
@@ -1046,16 +1035,17 @@ constexpr int test3 (int v,test2 v2) noexcept {
 }
 int main() {
     // auto b = binder<test3,0,1>{1,{2}};
-    const test2 s{2};
+    test2 s{2};
     // int sss = 2;
     const task<int> fnc[] {
-        {test3,2,s},
+        {fn_ref_v<test3>,3,s},
         {fn_ref_v<test3>,1,s},
-        {[t = test2{1}](int i,test2 i2){return i + i2.i + t.i;},3,s}
+        {fn_ref_v<test3>,6,s},
+        {[t = test2{1}](int i,test2& i2){return i + i2.i + t.i;},30,s}
     };
-    // static_assert(sizeof(fnc) == 64 * 3);
-    for (auto& f : fnc) {
-        std::printf("%d\n",f.run());
+    // static_assert(sizeof(fnc) == 64 * 4);
+    for (auto& p : fnc) {
+        std::printf("%d\n",p());
     }
     // std::cout << fnc[2].run() << "\n";
     // std::cout << fnc[2].run() << "\n";
